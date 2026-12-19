@@ -63,6 +63,14 @@ def test_full_pipeline(client, users):
     item = client.get(f"/api/items/proposal/{proposal['id']}", headers=as_user(admin)).json()
     assert [(r["role"], r["decision"]) for r in item["reviews"]] == [("researcher", "approve"), ("admin", "approve")]
 
+    titles = [n["title"] for n in client.get("/api/notifications", headers=as_user(omar)).json()["items"]]
+    assert titles[0].startswith("Your research proposal is ready") and titles[1].startswith("New research idea")
+    from app.db import SessionLocal
+    from app.models import Job
+    with SessionLocal() as db:
+        sent_to = [j.args[0] for j in db.query(Job).filter(Job.kind == "send_email", Job.status == "done")]
+    assert sent_to.count("omar@example.org") == 2 and "mona@example.org" not in sent_to
+
     stats = client.get("/api/stats", headers=as_user(admin)).json()
     assert stats["delivered_proposals"] == 1 and stats["accepted_ideas"] == 1
 

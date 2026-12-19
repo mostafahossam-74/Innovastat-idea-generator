@@ -1,8 +1,16 @@
-"""Seed demo data: python -m app.seed"""
+"""Set up data.
+
+    python -m app.seed                                    # demo specialties and accounts (shared demo password)
+    python -m app.seed --admin you@company.com "Your Name"  # first real admin; prints a set-password link
+"""
+
+import sys
 
 from sqlalchemy import select
 
-from .db import Base, SessionLocal, engine
+from . import auth
+from .config import get_settings
+from .db import SessionLocal, migrate
 from .models import Role, Specialty, User
 
 SPECIALTIES = [
@@ -28,7 +36,8 @@ USERS = [
 
 
 def seed() -> None:
-    Base.metadata.create_all(engine)
+    migrate()
+    password = get_settings().seed_demo_password
     with SessionLocal() as db:
         if db.scalar(select(User).limit(1)):
             print("Database already has data; skipping seed.")
@@ -40,10 +49,27 @@ def seed() -> None:
         db.flush()
         for name, email, role, spec, title, interests in USERS:
             db.add(User(name=name, email=email, role=role, specialty_id=specs[spec].id if spec else None,
-                        title=title, research_interests=interests))
+                        title=title, research_interests=interests, password_hash=auth.hash_password(password)))
         db.commit()
-        print("Seeded demo specialties and users.")
+        print(f"Seeded demo specialties and users. Demo password for every account: {password}")
+
+
+def create_admin(email: str, name: str) -> None:
+    migrate()
+    with SessionLocal() as db:
+        email = email.strip().lower()
+        if db.scalar(select(User).where(User.email == email)):
+            sys.exit(f"{email} already exists.")
+        user = User(name=name, email=email, role=Role.admin)
+        db.add(user)
+        db.flush()
+        token = auth.issue_token(db, user, "invite")
+        db.commit()
+    print(f"Admin created. Set the password here:\n{get_settings().app_base_url.rstrip('/')}/#/set-password?token={token}&kind=invite")
 
 
 if __name__ == "__main__":
-    seed()
+    if len(sys.argv) == 4 and sys.argv[1] == "--admin":
+        create_admin(sys.argv[2], sys.argv[3])
+    else:
+        seed()

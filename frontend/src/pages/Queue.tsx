@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { api, Item, User } from "../api";
-import { ItemLink, TypeTag } from "../components";
+import { ItemLink, TypeTag, usePoll } from "../components";
 
 export default function Queue({ me }: { me: User }) {
   const [items, setItems] = useState<Item[] | null>(null);
-  useEffect(() => { api<Item[]>("/queue").then(setItems); }, []);
+  const load = () => api<Item[]>("/queue").then(setItems).catch(() => {});
+  useEffect(() => { load(); }, []);
+  usePoll(load, true, 10000);  // new AI drafts arrive in the background
   return (
     <>
       <h1>My review queue</h1>
