@@ -106,3 +106,17 @@ table.list { width: 100%; border-collapse: collapse; background: var(--card); bo
 .user-btn { display: flex; flex-direction: column; align-items: flex-start; width: 100%; background: #fff; color: var(--ink); border: 1px solid var(--line); margin: .4rem 0; text-align: left; }
 .user-btn:hover { border-color: var(--brand); }
 @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } .nav { position: static; height: auto; } .detail { grid-template-columns: 1fr; } .grid2 { grid-template-columns: 1fr; } }
+
+/* auth, notifications, people */
+.brand-lg { font-weight: 700; font-size: 1.5rem; margin-bottom: 1rem; text-align: center; }
+.brand-lg span { display: block; font-weight: 400; font-size: .95rem; color: var(--muted); }
+.signin form { margin-bottom: .5rem; }
+.count { display: inline-block; margin-left: .4rem; min-width: 1.3rem; padding: 0 .35rem; border-radius: 999px; background: #ef4444; color: #fff; font-size: .72rem; text-align: center; }
+.me-link { padding: .3rem .7rem !important; margin-bottom: .2rem; }
+.notification { display: flex; flex-direction: column; align-items: flex-start; gap: .15rem; width: 100%; text-align: left; background: #fff; color: var(--ink); border: 1px solid var(--line); margin-bottom: .5rem; padding: .7rem 1rem; }
+.notification.unread { border-left: 4px solid var(--brand); background: #fbfcff; }
+.notification:hover { border-color: var(--brand); }
+.pending-row { border-top: 1px solid var(--line); padding: .6rem 0; }
+.nowrap { white-space: nowrap; }
+.warn-card { border-color: #f5c99b; background: #fffaf3; }
+.note input { flex: 1; }

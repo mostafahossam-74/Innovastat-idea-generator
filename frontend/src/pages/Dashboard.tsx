@@ -9,11 +9,14 @@ export default function Dashboard({ me }: { me: User }) {
   const [specs, setSpecs] = useState<Specialty[]>([]);
   const [form, setForm] = useState({ specialty_id: "", period: "" });
   const [msg, setMsg] = useState("");
+  const [failedJobs, setFailedJobs] = useState<any[]>([]);
 
   const load = () => {
     api("/stats").then(setStats);
     api<Run[]>("/runs").then(setRuns);
+    if (me.role === "admin") api("/jobs?status=failed").then(setFailedJobs);
   };
+  const retry = async (id: number) => { await api(`/jobs/${id}/retry`, { method: "POST" }); load(); };
   useEffect(() => { load(); api<Specialty[]>("/specialties").then(setSpecs); }, []);
   usePoll(load, runs.some((r) => r.activity || r.status === "running"));
 
@@ -26,7 +29,7 @@ export default function Dashboard({ me }: { me: User }) {
   };
   const scanAll = async () => {
     const r = await api("/runs/scan-all", { method: "POST" });
-    setMsg(`Monthly scan started for all active specialties (period ${r.period}).`);
+    setMsg(r.started ? `Started ${r.started} scan(s) for ${r.period}.` : `Every active specialty already has a run for ${r.period}.`);
     setTimeout(load, 1000);
   };
 
@@ -61,6 +64,21 @@ export default function Dashboard({ me }: { me: User }) {
             <button className="secondary" onClick={scanAll}>Scan all specialties</button>
           </div>
           {msg && <p className="note">{msg}</p>}
+        </div>
+      )}
+
+      {failedJobs.length > 0 && (
+        <div className="card warn-card">
+          <h2>Background jobs that failed ({failedJobs.length})</h2>
+          <p className="muted">Each job was tried {failedJobs[0].max_attempts} times. Fix the cause (for example an API key or a source outage), then retry.</p>
+          <table className="list">
+            <thead><tr><th>Job</th><th>Error</th><th>When</th><th /></tr></thead>
+            <tbody>{failedJobs.map((j) => (
+              <tr key={j.id}><td>{j.kind.replaceAll("_", " ")}</td><td className="small">{j.last_error}</td>
+                <td>{new Date(j.finished_at ?? j.created_at).toLocaleString()}</td>
+                <td><button className="secondary" onClick={() => retry(j.id)}>Retry</button></td></tr>
+            ))}</tbody>
+          </table>
         </div>
       )}
 

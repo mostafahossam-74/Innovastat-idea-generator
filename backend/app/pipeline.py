@@ -15,15 +15,20 @@ from datetime import date, datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import literature
+from . import jobs, literature
 from .ai import get_agent
 from .db import SessionLocal
+from .notifications import notify, notify_role
 from .models import (
     Article, AssignmentResponse, Digest, Gap, Idea, IdeaAssignment, PipelineRun, Proposal,
     Review, ReviewStatus, Role, RunStatus, Specialty, StudyType, User,
 )
 
 log = logging.getLogger(__name__)
+
+
+def _failure_message(e: Exception, final_attempt: bool) -> str:
+    return str(e) if final_attempt else f"{e} (retrying automatically)"
 
 ITEM_MODELS = {"digest": Digest, "gap": Gap, "idea": Idea, "proposal": Proposal}
 
@@ -73,14 +78,17 @@ def start_run(db: Session, specialty_id: int, period: str) -> PipelineRun:
         raise WorkflowError(f"A run for {period} already exists for this specialty (run {existing.id}).")
     run = PipelineRun(specialty_id=specialty_id, period=period, status=RunStatus.running, activity="Queued")
     db.add(run)
+    db.flush()
+    jobs.enqueue(db, "literature_scan", run.id)
     db.commit()
     return run
 
 
-def run_literature_scan(run_id: int, feedback: str = "") -> None:
+def run_literature_scan(run_id: int, feedback: str = "", final_attempt: bool = True) -> None:
     with SessionLocal() as db:
         run = db.get(PipelineRun, run_id)
         spec = run.specialty
+        run.status, run.error = RunStatus.running, None
         try:
             if not run.articles:
                 run.activity = "Searching PubMed and ClinicalTrials.gov"
@@ -107,20 +115,27 @@ def run_literature_scan(run_id: int, feedback: str = "") -> None:
             digest.key_updates = [u.model_dump() for u in out.key_updates]
             digest.status = ReviewStatus.pending_researcher
             run.status, run.activity = RunStatus.awaiting_review, None
+            notify_role(db, Role.researcher, f"{spec.name} literature update for {run.period} is ready for review",
+                        f"The AI agent screened {len(run.articles)} new records and wrote the monthly update.",
+                        f"/items/digest/{digest.id}")
             db.commit()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             log.exception("Literature scan failed for run %s", run_id)
             db.rollback()
             run = db.get(PipelineRun, run_id)
-            run.status, run.activity, run.error = RunStatus.failed, None, str(e)
+            msg = _failure_message(e, final_attempt)
+            run.status, run.activity, run.error = RunStatus.failed, None, msg
             if run.digest:
-                run.digest.status, run.digest.error = ReviewStatus.failed, str(e)
+                run.digest.status, run.digest.error = ReviewStatus.failed, msg
+            if final_attempt:
+                notify_role(db, Role.admin, f"Literature scan failed: {spec.name} {run.period}", msg, f"/runs/{run.id}", email=False)
             db.commit()
+            raise
 
 
 # ---------------------------------------------------------------- step 2: gaps
 
-def generate_gaps(run_id: int, feedback: str = "") -> None:
+def generate_gaps(run_id: int, feedback: str = "", final_attempt: bool = True) -> None:
     with SessionLocal() as db:
         run = db.get(PipelineRun, run_id)
         try:
@@ -132,18 +147,23 @@ def generate_gaps(run_id: int, feedback: str = "") -> None:
                 db.add(Gap(run_id=run.id, title=g.title, description=g.description, gap_type=g.gap_type,
                            why_it_matters=g.why_it_matters, supporting_sources=g.supporting_source_ids))
             run.activity = None
+            notify_role(db, Role.researcher, f"{len(out.gaps)} research gaps in {run.specialty.name} are ready for review",
+                        f"From the {run.period} literature update.", f"/runs/{run.id}")
             db.commit()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             log.exception("Gap analysis failed for run %s", run_id)
             db.rollback()
             run = db.get(PipelineRun, run_id)
-            run.activity, run.error = None, f"Gap analysis failed: {e}"
+            run.activity, run.error = None, f"Gap analysis failed: {_failure_message(e, final_attempt)}"
+            if final_attempt:
+                notify_role(db, Role.admin, f"Gap analysis failed: {run.specialty.name} {run.period}", str(e), f"/runs/{run.id}", email=False)
             db.commit()
+            raise
 
 
 # ---------------------------------------------------------------- step 3: ideas
 
-def generate_ideas(gap_id: int, feedback: str = "") -> None:
+def generate_ideas(gap_id: int, feedback: str = "", final_attempt: bool = True) -> None:
     with SessionLocal() as db:
         gap = db.get(Gap, gap_id)
         run = gap.run
@@ -162,13 +182,18 @@ def generate_ideas(gap_id: int, feedback: str = "") -> None:
                             design_summary=i.design_summary, rationale=i.rationale, feasibility=i.feasibility,
                             estimated_duration_months=i.estimated_duration_months, pubmed_query=i.pubmed_query))
             gap.ideas_activity = None
+            notify_role(db, Role.researcher, f"{len(out.ideas)} research ideas in {run.specialty.name} are ready for review",
+                        f"For the gap: {gap.title}", f"/items/gap/{gap.id}")
             db.commit()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             log.exception("Idea generation failed for gap %s", gap_id)
             db.rollback()
             gap = db.get(Gap, gap_id)
-            gap.ideas_activity, gap.ideas_error = None, str(e)
+            gap.ideas_activity, gap.ideas_error = None, _failure_message(e, final_attempt)
+            if final_attempt:
+                notify_role(db, Role.admin, "Idea generation failed", f"{gap.title}: {e}", f"/items/gap/{gap.id}", email=False)
             db.commit()
+            raise
 
 
 def send_idea_to_doctors(db: Session, idea: Idea) -> list[IdeaAssignment]:
@@ -178,6 +203,12 @@ def send_idea_to_doctors(db: Session, idea: Idea) -> list[IdeaAssignment]:
     already = {a.doctor_id for a in idea.assignments}
     created = [IdeaAssignment(idea_id=idea.id, doctor_id=d.id) for d in doctors if d.id not in already]
     db.add_all(created)
+    for d in doctors:
+        if d.id not in already:
+            notify(db, d, f"New research idea for you: {idea.title}",
+                   f"Our research team has approved a new {'meta-analysis' if idea.study_type == StudyType.meta_analysis else 'original study'} "
+                   f"idea in {idea.gap.run.specialty.name}:\n\n{idea.research_question}\n\n"
+                   "If you're interested, we'll prepare a full research proposal for you.", "/")
     return created
 
 
@@ -195,11 +226,16 @@ def respond_to_idea(db: Session, assignment: IdeaAssignment, doctor: User, accep
     if accept:
         proposal = Proposal(assignment_id=assignment.id, status=ReviewStatus.generating, title=assignment.idea.title)
         db.add(proposal)
+        db.flush()
+        jobs.enqueue(db, "generate_proposal", proposal.id)
+        for role in (Role.researcher, Role.admin):
+            notify_role(db, role, f"{doctor.name} accepted an idea", f"{assignment.idea.title}\n\n{note}".strip(),
+                        f"/items/idea/{assignment.idea_id}", email=False)
     db.commit()
     return proposal
 
 
-def generate_proposal(proposal_id: int, feedback: str = "") -> None:
+def generate_proposal(proposal_id: int, feedback: str = "", final_attempt: bool = True) -> None:
     with SessionLocal() as db:
         p = db.get(Proposal, proposal_id)
         a = p.assignment
@@ -227,13 +263,18 @@ def generate_proposal(proposal_id: int, feedback: str = "") -> None:
             }
             p.content = content
             p.status = ReviewStatus.pending_researcher
+            notify_role(db, Role.researcher, f"Proposal ready for review: {p.title}",
+                        f"Prepared for {a.doctor.name}.", f"/items/proposal/{p.id}")
             db.commit()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             log.exception("Proposal generation failed for proposal %s", proposal_id)
             db.rollback()
             p = db.get(Proposal, proposal_id)
-            p.status, p.error = ReviewStatus.failed, str(e)
+            p.status, p.error = ReviewStatus.failed, _failure_message(e, final_attempt)
+            if final_attempt:
+                notify_role(db, Role.admin, "Proposal generation failed", f"{p.title}: {e}", f"/items/proposal/{p.id}", email=False)
             db.commit()
+            raise
 
 
 # ---------------------------------------------------------------- reviews
@@ -248,8 +289,14 @@ TRANSITIONS = {
 }
 
 
-def review_item(db: Session, item_type: str, item_id: int, reviewer: User, decision: str, comment: str = "") -> tuple[object, list]:
-    """Apply a review decision. Returns the item and a list of (fn, *args) background jobs to start."""
+def item_label(item_type: str, item) -> str:
+    if item_type == "digest":
+        return f"{item.run.specialty.name} literature update {item.run.period}"
+    return item.title
+
+
+def review_item(db: Session, item_type: str, item_id: int, reviewer: User, decision: str, comment: str = ""):
+    """Apply a review decision, queue the next pipeline step if approved, and notify the right people."""
     model = ITEM_MODELS.get(item_type)
     if model is None:
         raise WorkflowError(f"Unknown item type {item_type!r}.")
@@ -268,18 +315,29 @@ def review_item(db: Session, item_type: str, item_id: int, reviewer: User, decis
                   decision=decision, comment=comment, from_status=item.status, to_status=new_status))
     item.status = new_status
 
-    jobs = []
-    if new_status == ReviewStatus.approved:
+    label, link = item_label(item_type, item), f"/items/{item_type}/{item.id}"
+    if new_status == ReviewStatus.pending_admin:
+        notify_role(db, Role.admin, f"Awaiting your approval: {label}", f"Approved by {reviewer.name}. {comment}".strip(),
+                    link, email=False)
+    elif decision == "return":
+        notify_role(db, Role.researcher, f"Returned by the admin: {label}", comment, link)
+    elif new_status == ReviewStatus.rejected and reviewer.role == Role.admin:
+        notify_role(db, Role.researcher, f"Rejected by the admin: {label}", comment, link, email=False)
+    elif new_status == ReviewStatus.approved:
         if item_type == "digest":
-            jobs.append((generate_gaps, item.run_id))
+            jobs.enqueue(db, "generate_gaps", item.run_id)
         elif item_type == "gap":
-            jobs.append((generate_ideas, item.id))
+            item.ideas_activity = "Queued"
+            jobs.enqueue(db, "generate_ideas", item.id)
         elif item_type == "idea":
             send_idea_to_doctors(db, item)
         elif item_type == "proposal":
             item.delivered_at = datetime.now(timezone.utc)
+            notify(db, item.assignment.doctor, f"Your research proposal is ready: {item.title}",
+                   "Our research team has reviewed and approved your full research proposal. "
+                   "You can read it in your Innovastat inbox.", "/")
     db.commit()
-    return item, jobs
+    return item
 
 
 EDITABLE_FIELDS = {
@@ -308,39 +366,47 @@ def edit_item(db: Session, item_type: str, item_id: int, editor: User, changes: 
     return item
 
 
-def regenerate(db: Session, item_type: str, item_id: int, user: User) -> list:
+def regenerate(db: Session, item_type: str, item_id: int, user: User) -> None:
     """Re-run the AI for a failed or rejected item, passing reviewer comments as feedback."""
     if user.role not in (Role.researcher, Role.admin):
         raise WorkflowError("Only the research team can regenerate items.")
     if item_type == "digest":
         d = db.get(Digest, item_id)
         if d is None or d.status not in (ReviewStatus.failed, ReviewStatus.rejected):
-            raise WorkflowError("Only failed or rejected digests can be regenerated.")
-        d.run.status, d.run.error = RunStatus.running, None
-        db.commit()
-        return [(run_literature_scan, d.run_id, _latest_feedback(db, "digest", d.id))]
-    if item_type == "proposal":
+            raise WorkflowError("Only failed or rejected literature updates can be regenerated.")
+        d.status, d.error = ReviewStatus.generating, None
+        d.run.status, d.run.error, d.run.activity = RunStatus.running, None, "Queued"
+        jobs.enqueue(db, "literature_scan", d.run_id, _latest_feedback(db, "digest", d.id))
+    elif item_type == "proposal":
         p = db.get(Proposal, item_id)
         if p is None or p.status not in (ReviewStatus.failed, ReviewStatus.rejected):
             raise WorkflowError("Only failed or rejected proposals can be regenerated.")
-        return [(generate_proposal, p.id, _latest_feedback(db, "proposal", p.id))]
-    if item_type == "gap":  # regenerate the ideas for an approved gap
+        p.status, p.error = ReviewStatus.generating, None
+        jobs.enqueue(db, "generate_proposal", p.id, _latest_feedback(db, "proposal", p.id))
+    elif item_type == "gap":  # a new set of ideas for an approved gap
         g = db.get(Gap, item_id)
         if g is None or g.status != ReviewStatus.approved:
             raise WorkflowError("Ideas can only be regenerated for approved gaps.")
+        if g.ideas_activity:
+            raise WorkflowError("Ideas are already being generated for this gap.")
         rejected = [i for i in g.ideas if i.status == ReviewStatus.rejected]
-        feedback = "\n".join(_latest_feedback(db, "idea", i.id) for i in rejected)
-        return [(generate_ideas, g.id, feedback)]
-    if item_type == "run":
+        g.ideas_activity, g.ideas_error = "Queued", None
+        jobs.enqueue(db, "generate_ideas", g.id, "\n".join(_latest_feedback(db, "idea", i.id) for i in rejected))
+    elif item_type == "run":
         run = db.get(PipelineRun, item_id)
         if run is None or run.digest is None or run.digest.status != ReviewStatus.approved:
-            raise WorkflowError("Gaps can only be regenerated after the digest is approved.")
-        return [(generate_gaps, run.id)]
-    raise WorkflowError(f"Cannot regenerate a {item_type}.")
+            raise WorkflowError("Gaps can only be regenerated after the literature update is approved.")
+        if run.activity:
+            raise WorkflowError("The AI agent is already working on this run.")
+        run.activity, run.error = "Queued", None
+        jobs.enqueue(db, "generate_gaps", run.id)
+    else:
+        raise WorkflowError(f"Cannot regenerate a {item_type}.")
+    db.commit()
 
 
 def run_monthly_scans(period: str | None = None) -> list[int]:
-    """Start this month's scan for every active specialty (called by the scheduler)."""
+    """Queue a literature scan for every active specialty that has no run for the period yet."""
     period = period or previous_period()
     started = []
     with SessionLocal() as db:
@@ -349,6 +415,4 @@ def run_monthly_scans(period: str | None = None) -> list[int]:
                 started.append(start_run(db, spec.id, period).id)
             except WorkflowError:
                 db.rollback()
-    for run_id in started:
-        run_literature_scan(run_id)
     return started

@@ -10,6 +10,7 @@ export default function Network({ me }: { me: User }) {
   const [spec, setSpec] = useState<any>(null);
   const [user, setUser] = useState<any>(null);
   const [err, setErr] = useState("");
+  const [link, setLink] = useState<{ name: string; url: string } | null>(null);
   const admin = me.role === "admin";
   const load = () => { api<Specialty[]>("/specialties").then(setSpecs); api<User[]>("/users").then(setUsers); };
   useEffect(load, []);
@@ -17,16 +18,48 @@ export default function Network({ me }: { me: User }) {
   const save = async (kind: "specialties" | "users", obj: any, done: () => void) => {
     setErr("");
     try {
-      const { id, doctor_count, specialty, ...body } = obj;
-      await api(`/${kind}${id ? `/${id}` : ""}`, { method: id ? "PUT" : "POST", body });
+      const { id, doctor_count, specialty, pending_approval, has_password, last_login_at, email_notifications, ...body } = obj;
+      const r = await api(`/${kind}${id ? `/${id}` : ""}`, { method: id ? "PUT" : "POST", body });
+      if (r.invite_link) setLink({ name: r.name, url: r.invite_link });
       done(); load();
     } catch (e: any) { setErr(e.message); }
   };
 
+  const approve = async (u: User) => {
+    setErr("");
+    try { await api(`/users/${u.id}/approve`, { method: "POST" }); load(); } catch (e: any) { setErr(e.message); }
+  };
+  const sendLink = async (u: User) => {
+    setErr("");
+    try { const r = await api(`/users/${u.id}/invite`, { method: "POST" }); setLink({ name: u.name, url: r.link }); }
+    catch (e: any) { setErr(e.message); }
+  };
+  const pending = users.filter((u) => u.pending_approval);
+
   return (
     <>
-      <h1>Specialties &amp; doctors</h1>
+      <h1>Specialties &amp; people</h1>
       {err && <p className="error">{err}</p>}
+      {link && (
+        <div className="note">
+          <strong>Link e-mailed to {link.name}.</strong> If e-mail isn't set up yet, send them this link yourself:
+          <div className="row"><input readOnly value={link.url} onFocus={(e) => e.target.select()} />
+            <button className="secondary" onClick={() => navigator.clipboard?.writeText(link.url)}>Copy</button>
+            <button className="link" onClick={() => setLink(null)}>Dismiss</button></div>
+        </div>
+      )}
+      {admin && pending.length > 0 && (
+        <div className="card">
+          <h2>Waiting for approval ({pending.length})</h2>
+          {pending.map((u) => (
+            <div key={u.id} className="row between pending-row">
+              <div><strong>{u.name}</strong> <span className="muted">{[u.title, u.specialty, u.email].filter(Boolean).join(" · ")}</span>
+                {u.research_interests && <div className="muted small">Interests: {u.research_interests}</div>}</div>
+              <button className="approve" onClick={() => approve(u)}>Approve</button>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="row between"><h2>Specialties</h2>{admin && <button onClick={() => setSpec({ ...emptySpec })}>Add specialty</button>}</div>
       {spec && (
         <div className="card">
@@ -47,7 +80,7 @@ export default function Network({ me }: { me: User }) {
         ))}</tbody>
       </table>
 
-      <div className="row between"><h2>People</h2>{admin && <button onClick={() => setUser({ ...emptyUser })}>Add person</button>}</div>
+      <div className="row between"><h2>People</h2>{admin && <button onClick={() => setUser({ ...emptyUser })}>Invite person</button>}</div>
       {user && (
         <div className="card grid2">
           <label className="field">Name<input value={user.name} onChange={(e) => setUser({ ...user, name: e.target.value })} /></label>
@@ -64,10 +97,12 @@ export default function Network({ me }: { me: User }) {
       )}
       <table className="list">
         <thead><tr><th>Name</th><th>Role</th><th>Specialty</th><th>Interests</th><th>Status</th>{admin && <th />}</tr></thead>
-        <tbody>{users.map((u) => (
-          <tr key={u.id}><td><strong>{u.name}</strong><div className="muted">{u.title} · {u.email}</div></td>
-            <td className="cap">{u.role}</td><td>{u.specialty ?? "—"}</td><td>{u.research_interests}</td><td>{u.active ? "Active" : "Inactive"}</td>
-            {admin && <td><button className="link" onClick={() => setUser({ ...u })}>Edit</button></td>}</tr>
+        <tbody>{users.filter((u) => !u.pending_approval).map((u) => (
+          <tr key={u.id}><td><strong>{u.name}</strong><div className="muted">{[u.title, u.email].filter(Boolean).join(" · ")}</div></td>
+            <td className="cap">{u.role}</td><td>{u.specialty ?? "—"}</td><td>{u.research_interests}</td>
+            <td>{!u.active ? "Inactive" : !u.has_password ? "Invited" : u.last_login_at ? `Last sign-in ${new Date(u.last_login_at).toLocaleDateString()}` : "Active"}</td>
+            {admin && <td className="nowrap"><button className="link" onClick={() => setUser({ ...u })}>Edit</button>{" · "}
+              <button className="link" onClick={() => sendLink(u)}>{u.has_password ? "Reset link" : "Resend invite"}</button></td>}</tr>
         ))}</tbody>
       </table>
     </>

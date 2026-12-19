@@ -4,6 +4,7 @@ export type Status = "generating" | "failed" | "pending_researcher" | "pending_a
 export interface User {
   id: number; name: string; email: string; role: Role; specialty_id: number | null;
   specialty: string | null; title: string; research_interests: string; active: boolean;
+  pending_approval: boolean; has_password: boolean; email_notifications: boolean; last_login_at: string | null;
 }
 export interface Specialty {
   id: number; name: string; description: string; search_query: string; active: boolean; doctor_count: number;
@@ -25,18 +26,26 @@ export interface Run {
   digest?: Item | null; gaps?: Item[]; articles?: any[];
 }
 
-let userId: string | null = localStorage.getItem("userId");
-export const setUserId = (id: number | null) => {
-  userId = id === null ? null : String(id);
-  id === null ? localStorage.removeItem("userId") : localStorage.setItem("userId", String(id));
+let token: string | null = localStorage.getItem("token");
+let onUnauthorized: () => void = () => {};
+export const setToken = (t: string | null) => {
+  token = t;
+  t === null ? localStorage.removeItem("token") : localStorage.setItem("token", t);
 };
+export const hasToken = () => token !== null;
+/** Called when the server says the session is no longer valid (expired, signed out, password reset). */
+export const setOnUnauthorized = (fn: () => void) => { onUnauthorized = fn; };
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   const res = await fetch(`/api${path}`, {
-    method: opts.method ?? (opts.body ? "POST" : "GET"),
-    headers: { "Content-Type": "application/json", ...(userId ? { "X-User-Id": userId } : {}) },
+    method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
   });
+  if (res.status === 401 && token) {
+    setToken(null);
+    onUnauthorized();
+  }
   if (!res.ok) {
     let msg = res.statusText;
     try { msg = (await res.json()).detail ?? msg; } catch { /* not JSON */ }
