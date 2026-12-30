@@ -21,3 +21,16 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def migrate() -> None:
+    """Bring the database schema up to date (alembic upgrade head)."""
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+
+    root = Path(__file__).resolve().parent.parent
+    cfg = Config(str(root / "alembic.ini"))
+    cfg.set_main_option("script_location", str(root / "migrations"))
+    command.upgrade(cfg, "head")

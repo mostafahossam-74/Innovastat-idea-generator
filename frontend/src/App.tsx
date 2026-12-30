@@ -1,80 +1,110 @@
 import { useEffect, useState } from "react";
-import { Navigate, NavLink, Route, Routes } from "react-router-dom";
-import { api, setUserId, User } from "./api";
+import { Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
+import { api, hasToken, ROLE_LABEL, setOnUnauthorized, setToken, User } from "./api";
+import { usePoll } from "./components";
+import { Respond, SetPassword, SignIn, SignUp } from "./pages/Auth";
+import { ClientBriefings, ClientProposals, SubscriptionPage } from "./pages/Client";
+import Clients from "./pages/Clients";
 import Dashboard from "./pages/Dashboard";
+import Ideas from "./pages/Ideas";
+import Notifications from "./pages/Notifications";
+import Profile from "./pages/Profile";
+import { ProjectDetail, Projects } from "./pages/Projects";
 import Queue from "./pages/Queue";
+import Review from "./pages/Review";
 import RunDetail from "./pages/RunDetail";
-import ItemDetail from "./pages/ItemDetail";
-import Network from "./pages/Network";
-import DoctorInbox from "./pages/DoctorInbox";
-
-function SignIn({ onSignIn }: { onSignIn: (u: User) => void }) {
-  const [users, setUsers] = useState<User[]>([]);
-  const [error, setError] = useState("");
-  useEffect(() => { api<User[]>("/users").then(setUsers).catch((e) => setError(e.message)); }, []);
-  return (
-    <div className="signin">
-      <h1>Innovastat Research Idea Network</h1>
-      <p className="muted">Demo sign-in: choose an account. Production deployments need real authentication.</p>
-      {error && <p className="error">Cannot reach the API: {error}. Is the backend running?</p>}
-      {(["admin", "researcher", "doctor"] as const).map((role) => (
-        <div key={role} className="card">
-          <h3 className="cap">{role}s</h3>
-          {users.filter((u) => u.role === role).map((u) => (
-            <button key={u.id} className="user-btn" onClick={() => { setUserId(u.id); onSignIn(u); }}>
-              <strong>{u.name}</strong>
-              <span className="muted">{[u.title, u.specialty].filter(Boolean).join(" · ")}</span>
-            </button>
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-}
+import Team from "./pages/Team";
 
 export default function App() {
   const [me, setMe] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(hasToken());
+  const [unread, setUnread] = useState(0);
+  const location = useLocation();
+
   useEffect(() => {
-    api<User>("/me").then(setMe).catch(() => setUserId(null)).finally(() => setLoading(false));
+    setOnUnauthorized(() => setMe(null));
+    if (hasToken()) api<User>("/me").then(setMe).catch(() => {}).finally(() => setLoading(false));
   }, []);
+  const staff = !!me && me.role !== "client";
+  const loadUnread = () => { if (staff) api("/notifications").then((r) => setUnread(r.unread)).catch(() => {}); };
+  useEffect(loadUnread, [me]);
+  usePoll(loadUnread, staff, 30000);
 
   if (loading) return null;
-  if (!me) return <SignIn onSignIn={setMe} />;
+  // Links from e-mails always open their own page, even in a browser where someone is signed in.
+  if (location.pathname === "/set-password") return <SetPassword onSignIn={setMe} />;
+  if (location.pathname.startsWith("/respond/")) return <Routes><Route path="/respond/:token" element={<Respond />} /></Routes>;
+  if (!me) {
+    return (
+      <Routes>
+        <Route path="/signup" element={<SignUp onSignIn={setMe} />} />
+        <Route path="*" element={<SignIn onSignIn={setMe} />} />
+      </Routes>
+    );
+  }
 
-  const team = me.role !== "doctor";
+  const signOut = async () => {
+    await api("/auth/logout", { method: "POST" }).catch(() => {});
+    setToken(null);
+    setMe(null);
+  };
+  const refreshMe = () => api<User>("/me").then(setMe);
   return (
     <div className="layout">
       <nav className="nav">
-        <div className="brand">Innovastat<span>Idea Network</span></div>
-        {team ? (
+        <div className="brand">Innovastat<span>Research Network</span></div>
+        {staff ? (
           <>
             <NavLink to="/" end>Dashboard</NavLink>
-            <NavLink to="/queue">My review queue</NavLink>
-            <NavLink to="/network">Specialties &amp; doctors</NavLink>
+            <NavLink to="/queue">My queue</NavLink>
+            <NavLink to="/ideas">Ideas</NavLink>
+            <NavLink to="/projects">Projects</NavLink>
+            <NavLink to="/clients">Clients</NavLink>
+            <NavLink to="/team">Specialties &amp; team</NavLink>
+            <NavLink to="/notifications">Notifications{unread > 0 && <span className="count">{unread}</span>}</NavLink>
           </>
         ) : (
-          <NavLink to="/" end>My research ideas</NavLink>
+          <>
+            <NavLink to="/" end>My projects</NavLink>
+            <NavLink to="/proposals">Proposals</NavLink>
+            <NavLink to="/briefings">Briefings</NavLink>
+            <NavLink to="/subscription">Subscription</NavLink>
+          </>
         )}
         <div className="me">
-          <div>{me.name}</div>
-          <div className="muted cap">{me.role}{me.specialty ? ` · ${me.specialty}` : ""}</div>
-          <button className="link" onClick={() => { setUserId(null); setMe(null); }}>Sign out</button>
+          <NavLink to="/profile" className="me-link">
+            <div>{me.name}</div>
+            <div className="muted">{ROLE_LABEL[me.role]}</div>
+          </NavLink>
+          <button className="link" onClick={signOut}>Sign out</button>
         </div>
       </nav>
       <main className="main">
         <Routes>
-          {team ? (
+          {staff ? (
             <>
               <Route path="/" element={<Dashboard me={me} />} />
               <Route path="/queue" element={<Queue me={me} />} />
               <Route path="/runs/:id" element={<RunDetail me={me} />} />
-              <Route path="/items/:type/:id" element={<ItemDetail me={me} />} />
-              <Route path="/network" element={<Network me={me} />} />
+              <Route path="/ideas" element={<Ideas me={me} />} />
+              <Route path="/briefings/:id" element={<Review kind="briefing" me={me} />} />
+              <Route path="/proposals/:id" element={<Review kind="proposal" me={me} />} />
+              <Route path="/clients" element={<Clients me={me} />} />
+              <Route path="/team" element={<Team me={me} />} />
+              <Route path="/notifications" element={<Notifications onRead={loadUnread} />} />
             </>
           ) : (
-            <Route path="/" element={<DoctorInbox />} />
+            <>
+              <Route path="/" element={<Projects me={me} />} />
+              <Route path="/proposals" element={<ClientProposals />} />
+              <Route path="/briefings" element={<ClientBriefings me={me} />} />
+              <Route path="/subscription" element={<SubscriptionPage me={me} onChange={refreshMe} />} />
+              <Route path="/signup" element={<Navigate to="/subscription" />} />
+            </>
           )}
+          <Route path="/projects" element={<Projects me={me} />} />
+          <Route path="/projects/:id" element={<ProjectDetail me={me} />} />
+          <Route path="/profile" element={<Profile me={me} onSaved={setMe} />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
       </main>

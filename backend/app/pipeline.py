@@ -1,31 +1,44 @@
-"""The monthly research-intelligence pipeline and its review workflow.
+"""The monthly AI run and everything that follows from it.
 
-    1. Literature scan  -> Digest   --(researcher -> admin approval)-->
-    2. Gap analysis     -> Gaps     --(researcher -> admin approval, per gap)-->
-    3. Idea generation  -> Ideas    --(researcher -> admin approval, per idea)--> sent to the specialty's doctors
-    4. Doctor accepts   -> Proposal --(researcher -> admin approval)--> delivered to the doctor
+Monthly, per specialty or subspecialty (all automatic, internal):
+    scan      PubMed + ClinicalTrials.gov + web search (guidelines, news, public datasets)
+    briefing  news and guidelines summary            -> coordinator -> supervisor -> e-mailed to clients
+    analyse   gaps -> ideas, scored and ranked -> full proposals for the strongest few
 
-AI steps run in the background with their own DB session. Each step only starts
-when the previous step's item has been approved by the administrator.
+Proposals:
+    coordinator -> supervisor (approve / return for minor changes / reject)
+    approved proposals go out in the client's next report (every 2 weeks, month or 2 months)
+    the client accepts, declines or asks for changes from the e-mail
+    accepted -> the team registers a project and updates its progress by hand
+
+On request the agent also writes a proposal for any other idea, checks an idea the team
+brings (validity and novelty), and answers concerns about a proposal.
 """
 
 import logging
-from datetime import date, datetime, timezone
+import secrets
+from datetime import date, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import literature
+from . import emails, jobs, literature
 from .ai import get_agent
+from .auth import hash_token
+from .config import get_settings
 from .db import SessionLocal
 from .models import (
-    Article, AssignmentResponse, Digest, Gap, Idea, IdeaAssignment, PipelineRun, Proposal,
-    Review, ReviewStatus, Role, RunStatus, Specialty, StudyType, User,
+    PROJECT_STAGES, AgentTask, Article, Briefing, ClientSpecialty, Gap, Idea, PipelineRun, Project,
+    ProjectUpdate, Proposal, Report, Review, Role, RunStatus, Specialty, Status, StudyType, Subscription,
+    SubscriptionStatus, User, as_utc, utcnow,
 )
+from .notifications import email_user, notify, notify_coordinator, notify_role
 
 log = logging.getLogger(__name__)
 
-ITEM_MODELS = {"digest": Digest, "gap": Gap, "idea": Idea, "proposal": Proposal}
+ITEM_MODELS = {"briefing": Briefing, "proposal": Proposal}
+OPEN_PROPOSAL = (Status.generating, Status.pending_coordinator, Status.pending_supervisor, Status.approved,
+                 Status.sent, Status.changes_requested)
 
 
 class WorkflowError(ValueError):
@@ -38,317 +51,565 @@ def previous_period(today: date | None = None) -> str:
     return f"{year:04d}-{month:02d}"
 
 
+def _fail(e: Exception, final_attempt: bool) -> str:
+    return str(e) if final_attempt else f"{e} (retrying automatically)"
+
+
 def _article_dict(a: Article) -> dict:
     return literature.Record(
         a.source, a.external_id, a.title, a.abstract, a.journal, a.published, a.publication_types, a.url
     ).to_prompt_dict()
 
 
-def _records_for(run: PipelineRun, source_ids: list[str] | None = None) -> list[dict]:
-    records = [_article_dict(a) for a in run.articles]
-    if source_ids:
-        wanted = set(source_ids)
-        picked = [r for r in records if r["source_id"] in wanted]
-        return picked or records
-    return records
+def _records(run: PipelineRun | None) -> list[dict]:
+    return [_article_dict(a) for a in run.articles] if run else []
 
 
-def _doctor_profile(u: User) -> str:
-    return ", ".join(x for x in (u.name, u.title, u.research_interests and f"interests: {u.research_interests}") if x)
+def _gap_dict(g: Gap) -> dict:
+    return {"title": g.title, "description": g.description, "gap_type": g.gap_type,
+            "why_it_matters": g.why_it_matters, "supporting_sources": g.supporting_sources}
 
 
-def _latest_feedback(db: Session, item_type: str, item_id: int) -> str:
-    rows = db.scalars(
-        select(Review).where(Review.item_type == item_type, Review.item_id == item_id, Review.comment != "")
-        .order_by(Review.created_at.desc())
-    ).all()
-    return "\n".join(f"- {r.reviewer_role.value}: {r.comment}" for r in rows[:3])
+def _idea_dict(i: Idea) -> dict:
+    return {"title": i.title, "study_type": i.study_type.value, "research_question": i.research_question,
+            "pico": i.pico, "design_summary": i.design_summary, "rationale": i.rationale,
+            "feasibility": i.feasibility, "estimated_duration_months": i.estimated_duration_months}
 
 
-# ---------------------------------------------------------------- step 1: scan
+def item_specialty(item) -> Specialty:
+    return item.run.specialty if isinstance(item, Briefing) else item.idea.specialty
 
-def start_run(db: Session, specialty_id: int, period: str) -> PipelineRun:
-    existing = db.scalar(select(PipelineRun).where(PipelineRun.specialty_id == specialty_id, PipelineRun.period == period))
-    if existing:
-        raise WorkflowError(f"A run for {period} already exists for this specialty (run {existing.id}).")
-    run = PipelineRun(specialty_id=specialty_id, period=period, status=RunStatus.running, activity="Queued")
+
+def can_coordinate(user: User, specialty: Specialty | None) -> bool:
+    """Administrators can coordinate anything; a coordinator only the specialties assigned to them."""
+    if user.role == Role.admin:
+        return True
+    return user.role == Role.coordinator and specialty is not None and specialty.responsible_id == user.id
+
+
+# ------------------------------------------------------------------ monthly run
+
+def start_run(db: Session, specialty: Specialty, period: str) -> PipelineRun:
+    if db.scalar(select(PipelineRun).where(PipelineRun.specialty_id == specialty.id, PipelineRun.period == period)):
+        raise WorkflowError(f"{specialty.name} already has a run for {period}.")
+    run = PipelineRun(specialty_id=specialty.id, period=period, activity="Searching the literature and the web")
     db.add(run)
-    db.commit()
+    db.flush()
+    jobs.enqueue(db, "scan", run.id)
     return run
 
 
-def run_literature_scan(run_id: int, feedback: str = "") -> None:
+def retry_run(db: Session, run: PipelineRun) -> None:
+    """Restart a failed run from the step that failed."""
+    if run.status != RunStatus.failed:
+        raise WorkflowError("Only a failed run can be retried.")
+    run.status, run.error = RunStatus.running, None
+    if run.articles:
+        run.activity = "Identifying research gaps"
+        jobs.enqueue(db, "analyse", run.id)
+    else:
+        run.activity = "Searching the literature and the web"
+        jobs.enqueue(db, "scan", run.id)
+
+
+def run_scan(run_id: int, final_attempt: bool = True) -> None:
     with SessionLocal() as db:
         run = db.get(PipelineRun, run_id)
-        spec = run.specialty
+        if run is None:
+            return
+        spec, settings = run.specialty, get_settings()
         try:
-            if not run.articles:
-                run.activity = "Searching PubMed and ClinicalTrials.gov"
-                db.commit()
-                records, errors = literature.monthly_scan(spec.search_query, spec.name, run.period)
-                run.source_errors = errors
-                for r in records:
-                    db.add(Article(run_id=run.id, source=r.source, external_id=r.external_id, title=r.title,
-                                   abstract=r.abstract, journal=r.journal, published=r.published,
-                                   publication_types=r.publication_types, url=r.url))
-                db.commit()
-                db.refresh(run)
-                if not records and errors:
-                    raise RuntimeError("All literature sources failed: " + "; ".join(errors))
-
-            digest = run.digest or Digest(run_id=run.id)
-            digest.status, digest.error = ReviewStatus.generating, None
-            db.add(digest)
-            run.activity = f"Writing the monthly update from {len(run.articles)} records"
-            db.commit()
-
-            out = get_agent().digest(spec.name, run.period, _records_for(run), feedback=feedback)
-            digest.summary = out.summary
-            digest.key_updates = [u.model_dump() for u in out.key_updates]
-            digest.status = ReviewStatus.pending_researcher
-            run.status, run.activity = RunStatus.awaiting_review, None
+            records, errors = literature.monthly_scan(spec.search_query, spec.name, run.period)
+            web_notes = ""
+            if settings.web_search_enabled:
+                try:
+                    web = get_agent().web_research(spec.full_name, run.period, spec.guideline_sources, spec.datasets)
+                    web_notes = web.notes
+                    records += [literature.Record("web", w.url, w.title, w.summary, published=w.date,
+                                                  publication_types=[w.category], url=w.url) for w in web.items]
+                except Exception as e:  # noqa: BLE001 - the scan continues with the other sources
+                    errors.append(f"Web search: {e}")
+            if not records:
+                raise WorkflowError("No records were found. " + "; ".join(errors))
+            run.articles.clear()
+            db.flush()
+            seen = set()
+            for r in records:
+                if (r.source, r.external_id) in seen:
+                    continue
+                seen.add((r.source, r.external_id))
+                run.articles.append(Article(source=r.source, external_id=r.external_id, title=r.title, abstract=r.abstract,
+                                            journal=r.journal, published=r.published,
+                                            publication_types=r.publication_types, url=r.url))
+            run.source_errors, run.web_notes, run.error = errors, web_notes, None
+            if run.briefing is None:
+                run.briefing = Briefing(status=Status.generating)
+            db.flush()
+            run.activity = "Identifying research gaps"
+            jobs.enqueue(db, "generate_briefing", run.briefing.id)
+            jobs.enqueue(db, "analyse", run.id)
             db.commit()
         except Exception as e:  # noqa: BLE001
-            log.exception("Literature scan failed for run %s", run_id)
             db.rollback()
             run = db.get(PipelineRun, run_id)
-            run.status, run.activity, run.error = RunStatus.failed, None, str(e)
-            if run.digest:
-                run.digest.status, run.digest.error = ReviewStatus.failed, str(e)
+            run.error = _fail(e, final_attempt)
+            if final_attempt:
+                run.status, run.activity = RunStatus.failed, None
+                notify_role(db, Role.admin, f"Monthly scan failed: {run.specialty.name} {run.period}", str(e), f"/runs/{run.id}")
             db.commit()
+            raise
 
 
-# ---------------------------------------------------------------- step 2: gaps
+def generate_briefing(briefing_id: int, feedback: str = "", final_attempt: bool = True) -> None:
+    with SessionLocal() as db:
+        b = db.get(Briefing, briefing_id)
+        if b is None:
+            return
+        run = b.run
+        try:
+            out = get_agent().briefing(run.specialty.full_name, run.period, _records(run), feedback)
+            b.summary = out.summary
+            b.sections = {k: [i.model_dump() for i in getattr(out, k)] for k in ("literature", "guidelines", "news", "datasets")}
+            b.status, b.error = Status.pending_coordinator, None
+            notify_coordinator(db, run.specialty, f"Briefing to review: {run.specialty.name} {run.period}",
+                               "The monthly news and guidelines briefing is ready for your review.", f"/briefings/{b.id}")
+            db.commit()
+        except Exception as e:  # noqa: BLE001
+            db.rollback()
+            b = db.get(Briefing, briefing_id)
+            b.error = _fail(e, final_attempt)
+            if final_attempt:
+                b.status = Status.failed
+                notify_role(db, Role.admin, "Briefing generation failed", str(e), f"/briefings/{b.id}")
+            db.commit()
+            raise
 
-def generate_gaps(run_id: int, feedback: str = "") -> None:
+
+def analyse(run_id: int, final_attempt: bool = True) -> None:
+    """Gaps -> ideas -> ranking -> proposals for the strongest ideas."""
     with SessionLocal() as db:
         run = db.get(PipelineRun, run_id)
+        if run is None:
+            return
+        spec, agent, records = run.specialty, get_agent(), _records(run)
         try:
-            run.activity, run.error = "Identifying research gaps", None
+            # Start clean on a retry, keeping any idea that already has a proposal.
+            for i in list(run.ideas):
+                if i.proposal is None:
+                    db.delete(i)
+                else:
+                    i.gap_id = None
+            db.flush()
+            run.gaps.clear()
+            db.flush()
+
+            for g in agent.gaps(spec.full_name, run.period, records).gaps:
+                run.gaps.append(Gap(title=g.title, description=g.description, gap_type=g.gap_type,
+                                    why_it_matters=g.why_it_matters, supporting_sources=g.supporting_source_ids))
+            db.flush()
+            run.activity = "Suggesting and ranking research ideas"
             db.commit()
-            d = run.digest
-            out = get_agent().gaps(run.specialty.name, d.summary, d.key_updates, _records_for(run), feedback=feedback)
-            for g in out.gaps:
-                db.add(Gap(run_id=run.id, title=g.title, description=g.description, gap_type=g.gap_type,
-                           why_it_matters=g.why_it_matters, supporting_sources=g.supporting_source_ids))
-            run.activity = None
+
+            gaps = list(run.gaps)
+            ideas = [_new_idea(item, spec, run=run, gap=gaps[item.gap_number - 1] if 0 < item.gap_number <= len(gaps) else None)
+                     for item in agent.ideas(spec.full_name, [_gap_dict(g) for g in gaps], records).ideas]
+            ideas.sort(key=lambda i: i.overall, reverse=True)
+            for rank, idea in enumerate(ideas, 1):
+                idea.rank = rank
+                db.add(idea)
+            db.flush()
+            top = max(0, min(get_settings().top_proposals, len(ideas)))
+            for idea in ideas[:top]:
+                _create_proposal(db, idea)
+            run.status, run.activity, run.error = RunStatus.ready, None, None
+            notify_coordinator(db, spec, f"{len(ideas)} research ideas ranked: {spec.name} {run.period}",
+                               f"The agent is preparing proposals for the top {top}.", f"/runs/{run.id}")
             db.commit()
         except Exception as e:  # noqa: BLE001
-            log.exception("Gap analysis failed for run %s", run_id)
             db.rollback()
             run = db.get(PipelineRun, run_id)
-            run.activity, run.error = None, f"Gap analysis failed: {e}"
+            run.error = _fail(e, final_attempt)
+            if final_attempt:
+                run.status, run.activity = RunStatus.failed, None
+                notify_role(db, Role.admin, f"Gap analysis failed: {run.specialty.name} {run.period}", str(e), f"/runs/{run.id}")
             db.commit()
+            raise
 
 
-# ---------------------------------------------------------------- step 3: ideas
-
-def generate_ideas(gap_id: int, feedback: str = "") -> None:
-    with SessionLocal() as db:
-        gap = db.get(Gap, gap_id)
-        run = gap.run
-        try:
-            gap.ideas_activity, gap.ideas_error = "Generating research ideas", None
-            db.commit()
-            doctors = db.scalars(select(User).where(User.role == Role.doctor, User.specialty_id == run.specialty_id,
-                                                    User.active.is_(True))).all()
-            gap_dict = {"title": gap.title, "gap_type": gap.gap_type, "description": gap.description,
-                        "why_it_matters": gap.why_it_matters, "supporting_sources": gap.supporting_sources}
-            out = get_agent().ideas(run.specialty.name, gap_dict, _records_for(run, gap.supporting_sources),
-                                    [_doctor_profile(d) for d in doctors], feedback=feedback)
-            for i in out.ideas:
-                db.add(Idea(gap_id=gap.id, title=i.title, study_type=StudyType(i.study_type),
-                            research_question=i.research_question, pico=i.pico.model_dump(),
-                            design_summary=i.design_summary, rationale=i.rationale, feasibility=i.feasibility,
-                            estimated_duration_months=i.estimated_duration_months, pubmed_query=i.pubmed_query))
-            gap.ideas_activity = None
-            db.commit()
-        except Exception as e:  # noqa: BLE001
-            log.exception("Idea generation failed for gap %s", gap_id)
-            db.rollback()
-            gap = db.get(Gap, gap_id)
-            gap.ideas_activity, gap.ideas_error = None, str(e)
-            db.commit()
-
-
-def send_idea_to_doctors(db: Session, idea: Idea) -> list[IdeaAssignment]:
-    specialty_id = idea.gap.run.specialty_id
-    doctors = db.scalars(select(User).where(User.role == Role.doctor, User.specialty_id == specialty_id,
-                                            User.active.is_(True))).all()
-    already = {a.doctor_id for a in idea.assignments}
-    created = [IdeaAssignment(idea_id=idea.id, doctor_id=d.id) for d in doctors if d.id not in already]
-    db.add_all(created)
-    return created
-
-
-# ---------------------------------------------------------------- step 4: proposal
-
-def respond_to_idea(db: Session, assignment: IdeaAssignment, doctor: User, accept: bool, note: str = "") -> Proposal | None:
-    if assignment.doctor_id != doctor.id:
-        raise WorkflowError("This idea was not sent to you.")
-    if assignment.response != AssignmentResponse.pending:
-        raise WorkflowError("You have already responded to this idea.")
-    assignment.response = AssignmentResponse.accepted if accept else AssignmentResponse.declined
-    assignment.doctor_note = note
-    assignment.responded_at = datetime.now(timezone.utc)
-    proposal = None
-    if accept:
-        proposal = Proposal(assignment_id=assignment.id, status=ReviewStatus.generating, title=assignment.idea.title)
-        db.add(proposal)
-    db.commit()
-    return proposal
-
-
-def generate_proposal(proposal_id: int, feedback: str = "") -> None:
-    with SessionLocal() as db:
-        p = db.get(Proposal, proposal_id)
-        a = p.assignment
-        idea, gap = a.idea, a.idea.gap
-        run = gap.run
-        try:
-            p.status, p.error = ReviewStatus.generating, None
-            db.commit()
-            is_ma = idea.study_type == StudyType.meta_analysis
-            existing, errors = literature.duplicate_check(idea.pubmed_query or idea.title, is_ma)
-            idea_dict = {"title": idea.title, "study_type": idea.study_type.value,
-                         "research_question": idea.research_question, "pico": idea.pico,
-                         "design_summary": idea.design_summary, "rationale": idea.rationale,
-                         "feasibility": idea.feasibility}
-            gap_dict = {"title": gap.title, "description": gap.description}
-            out = get_agent().proposal(run.specialty.name, idea_dict, gap_dict, _doctor_profile(a.doctor),
-                                       _records_for(run, gap.supporting_sources),
-                                       [r.to_prompt_dict() for r in existing], feedback=feedback)
-            content = out.model_dump()
-            p.title = content.pop("title")
-            p.duplicate_check = {
-                "searched": [r.to_prompt_dict() | {"abstract": ""} for r in existing],
-                "source_errors": errors,
-                "assessment": content.pop("duplicate_assessment"),
-            }
-            p.content = content
-            p.status = ReviewStatus.pending_researcher
-            db.commit()
-        except Exception as e:  # noqa: BLE001
-            log.exception("Proposal generation failed for proposal %s", proposal_id)
-            db.rollback()
-            p = db.get(Proposal, proposal_id)
-            p.status, p.error = ReviewStatus.failed, str(e)
-            db.commit()
-
-
-# ---------------------------------------------------------------- reviews
-
-# (current status, reviewer role, decision) -> new status
-TRANSITIONS = {
-    (ReviewStatus.pending_researcher, Role.researcher, "approve"): ReviewStatus.pending_admin,
-    (ReviewStatus.pending_researcher, Role.researcher, "reject"): ReviewStatus.rejected,
-    (ReviewStatus.pending_admin, Role.admin, "approve"): ReviewStatus.approved,
-    (ReviewStatus.pending_admin, Role.admin, "reject"): ReviewStatus.rejected,
-    (ReviewStatus.pending_admin, Role.admin, "return"): ReviewStatus.pending_researcher,
-}
-
-
-def review_item(db: Session, item_type: str, item_id: int, reviewer: User, decision: str, comment: str = "") -> tuple[object, list]:
-    """Apply a review decision. Returns the item and a list of (fn, *args) background jobs to start."""
-    model = ITEM_MODELS.get(item_type)
-    if model is None:
-        raise WorkflowError(f"Unknown item type {item_type!r}.")
-    item = db.get(model, item_id)
-    if item is None:
-        raise LookupError(f"{item_type} {item_id} not found.")
-    new_status = TRANSITIONS.get((item.status, reviewer.role, decision))
-    if new_status is None:
-        raise WorkflowError(
-            f"A {reviewer.role.value} cannot '{decision}' a {item_type} that is {item.status.value.replace('_', ' ')}."
-        )
-    if decision in ("reject", "return") and not comment.strip():
-        raise WorkflowError("Please add a comment explaining the decision.")
-
-    db.add(Review(item_type=item_type, item_id=item.id, reviewer_id=reviewer.id, reviewer_role=reviewer.role,
-                  decision=decision, comment=comment, from_status=item.status, to_status=new_status))
-    item.status = new_status
-
-    jobs = []
-    if new_status == ReviewStatus.approved:
-        if item_type == "digest":
-            jobs.append((generate_gaps, item.run_id))
-        elif item_type == "gap":
-            jobs.append((generate_ideas, item.id))
-        elif item_type == "idea":
-            send_idea_to_doctors(db, item)
-        elif item_type == "proposal":
-            item.delivered_at = datetime.now(timezone.utc)
-    db.commit()
-    return item, jobs
-
-
-EDITABLE_FIELDS = {
-    "digest": {"summary", "key_updates"},
-    "gap": {"title", "description", "gap_type", "why_it_matters"},
-    "idea": {"title", "research_question", "pico", "design_summary", "rationale", "feasibility",
-             "estimated_duration_months", "study_type"},
-    "proposal": {"title", "content"},
-}
-
-
-def edit_item(db: Session, item_type: str, item_id: int, editor: User, changes: dict):
-    """Reviewers may correct AI output while it is in their queue."""
-    item = db.get(ITEM_MODELS[item_type], item_id)
-    if item is None:
-        raise LookupError(f"{item_type} {item_id} not found.")
-    allowed_status = {Role.researcher: ReviewStatus.pending_researcher, Role.admin: ReviewStatus.pending_admin}
-    if allowed_status.get(editor.role) != item.status:
-        raise WorkflowError("You can only edit items that are waiting for your review.")
-    bad = set(changes) - EDITABLE_FIELDS[item_type]
-    if bad:
-        raise WorkflowError(f"Fields not editable: {', '.join(sorted(bad))}")
-    for k, v in changes.items():
-        setattr(item, k, StudyType(v) if k == "study_type" else v)
-    db.commit()
-    return item
-
-
-def regenerate(db: Session, item_type: str, item_id: int, user: User) -> list:
-    """Re-run the AI for a failed or rejected item, passing reviewer comments as feedback."""
-    if user.role not in (Role.researcher, Role.admin):
-        raise WorkflowError("Only the research team can regenerate items.")
-    if item_type == "digest":
-        d = db.get(Digest, item_id)
-        if d is None or d.status not in (ReviewStatus.failed, ReviewStatus.rejected):
-            raise WorkflowError("Only failed or rejected digests can be regenerated.")
-        d.run.status, d.run.error = RunStatus.running, None
-        db.commit()
-        return [(run_literature_scan, d.run_id, _latest_feedback(db, "digest", d.id))]
-    if item_type == "proposal":
-        p = db.get(Proposal, item_id)
-        if p is None or p.status not in (ReviewStatus.failed, ReviewStatus.rejected):
-            raise WorkflowError("Only failed or rejected proposals can be regenerated.")
-        return [(generate_proposal, p.id, _latest_feedback(db, "proposal", p.id))]
-    if item_type == "gap":  # regenerate the ideas for an approved gap
-        g = db.get(Gap, item_id)
-        if g is None or g.status != ReviewStatus.approved:
-            raise WorkflowError("Ideas can only be regenerated for approved gaps.")
-        rejected = [i for i in g.ideas if i.status == ReviewStatus.rejected]
-        feedback = "\n".join(_latest_feedback(db, "idea", i.id) for i in rejected)
-        return [(generate_ideas, g.id, feedback)]
-    if item_type == "run":
-        run = db.get(PipelineRun, item_id)
-        if run is None or run.digest is None or run.digest.status != ReviewStatus.approved:
-            raise WorkflowError("Gaps can only be regenerated after the digest is approved.")
-        return [(generate_gaps, run.id)]
-    raise WorkflowError(f"Cannot regenerate a {item_type}.")
+def _new_idea(item, spec: Specialty, run: PipelineRun | None = None, gap: Gap | None = None, **extra) -> Idea:
+    s = item.scores
+    scores = [max(1, min(10, v)) for v in (s.novelty, s.publishability, s.strength, s.applicability)]
+    return Idea(
+        specialty_id=spec.id, run=run, gap=gap, title=item.title, study_type=StudyType(item.study_type),
+        research_question=item.research_question, pico=item.pico.model_dump(), design_summary=item.design_summary,
+        rationale=item.rationale, feasibility=item.feasibility, estimated_duration_months=item.estimated_duration_months,
+        pubmed_query=item.pubmed_query, novelty=scores[0], publishability=scores[1], strength=scores[2],
+        applicability=scores[3], overall=round(sum(scores) / 4, 2), score_rationale=s.rationale, **extra,
+    )
 
 
 def run_monthly_scans(period: str | None = None) -> list[int]:
-    """Start this month's scan for every active specialty (called by the scheduler)."""
+    """Start a run for every active specialty and subspecialty that has none for the period."""
     period = period or previous_period()
     started = []
     with SessionLocal() as db:
         for spec in db.scalars(select(Specialty).where(Specialty.active.is_(True))).all():
             try:
-                started.append(start_run(db, spec.id, period).id)
+                started.append(start_run(db, spec, period).id)
             except WorkflowError:
-                db.rollback()
-    for run_id in started:
-        run_literature_scan(run_id)
+                continue
+        db.commit()
+    jobs.after_commit()
     return started
+
+
+# ------------------------------------------------------------------ clients
+
+def eligible_clients(db: Session, specialty: Specialty, exclude: list[int] | None = None) -> list[User]:
+    """Clients with an active subscription that covers the specialty (or its parent specialty)."""
+    covered = [specialty.id] + ([specialty.parent_id] if specialty.parent_id else [])
+    q = (select(User).join(ClientSpecialty, ClientSpecialty.user_id == User.id)
+         .join(Subscription, Subscription.user_id == User.id)
+         .where(User.role == Role.client, User.active.is_(True), ClientSpecialty.specialty_id.in_(covered),
+                Subscription.status == SubscriptionStatus.active).distinct())
+    return [u for u in db.scalars(q).all() if u.id not in (exclude or [])]
+
+
+def _next_client(db: Session, specialty: Specialty, exclude: list[int]) -> User | None:
+    """The eligible client with the fewest proposals in progress, so offers are spread evenly."""
+    clients = eligible_clients(db, specialty, exclude)
+    if not clients:
+        return None
+    load = dict(db.execute(select(Proposal.client_id, func.count()).where(Proposal.status.in_(OPEN_PROPOSAL))
+                           .group_by(Proposal.client_id)).all())
+    return min(clients, key=lambda u: (load.get(u.id, 0), u.id))
+
+
+def assign_client(db: Session, proposal: Proposal, client: User | None) -> None:
+    if proposal.status in (Status.sent, Status.accepted):
+        raise WorkflowError("This proposal is already with a client.")
+    if client is not None:
+        if client.id in proposal.declined_by:
+            raise WorkflowError(f"{client.name} already declined this proposal.")
+        if client not in eligible_clients(db, proposal.idea.specialty):
+            raise WorkflowError(f"{client.name} has no active subscription covering this specialty.")
+    proposal.client_id = client.id if client else None
+
+
+# ------------------------------------------------------------------ proposals
+
+def _create_proposal(db: Session, idea: Idea) -> Proposal:
+    client = _next_client(db, idea.specialty, [])
+    p = Proposal(idea=idea, title=idea.title, status=Status.generating, client_id=client.id if client else None)
+    db.add(p)
+    db.flush()
+    jobs.enqueue(db, "generate_proposal", p.id)
+    return p
+
+
+def request_proposal(db: Session, idea: Idea) -> Proposal:
+    """A coordinator asks the agent for the proposal of an idea that was not in the top few."""
+    if idea.proposal is not None:
+        raise WorkflowError("This idea already has a proposal.")
+    return _create_proposal(db, idea)
+
+
+def generate_proposal(proposal_id: int, feedback: str = "", final_attempt: bool = True) -> None:
+    with SessionLocal() as db:
+        p = db.get(Proposal, proposal_id)
+        if p is None:
+            return
+        idea = p.idea
+        try:
+            existing, errors = literature.duplicate_check(idea.pubmed_query or idea.title, idea.study_type == StudyType.meta_analysis)
+            existing_dicts = [r.to_prompt_dict() for r in existing]
+            client = f"{p.client.name}, {p.client.title}. Interests: {p.client.research_interests}" if p.client else ""
+            out = get_agent().proposal(idea.specialty.full_name, _idea_dict(idea), _gap_dict(idea.gap) if idea.gap else None,
+                                       client, _records(idea.run), existing_dicts, feedback)
+            content = out.model_dump()
+            p.title = content.pop("title")
+            assessment = content.pop("duplicate_assessment")
+            p.content = content
+            p.duplicate_check = {
+                "assessment": assessment, "search_errors": errors,
+                "existing": [{"source_id": r.source_id, "title": r.title, "url": r.url, "source": r.source} for r in existing],
+            }
+            p.status, p.error = Status.pending_coordinator, None
+            notify_coordinator(db, idea.specialty, f"Proposal to review: {p.title}",
+                               f"Version {p.version} is ready for your review.", f"/proposals/{p.id}")
+            db.commit()
+        except Exception as e:  # noqa: BLE001
+            db.rollback()
+            p = db.get(Proposal, proposal_id)
+            p.error = _fail(e, final_attempt)
+            if final_attempt:
+                p.status = Status.failed
+                notify_role(db, Role.admin, "Proposal generation failed", str(e), f"/proposals/{p.id}")
+            db.commit()
+            raise
+
+
+# ------------------------------------------------------------------ review
+
+def review_item(db: Session, kind: str, item, user: User, decision: str, comment: str = ""):
+    """Record a decision by the coordinator or the supervisor and move the item on.
+
+    coordinator   approve -> supervisor            reject -> rejected
+    supervisor    approve -> out to the client     return -> back to the coordinator (minor changes)
+                  reject  -> rejected
+    """
+    spec, old = item_specialty(item), item.status
+    if old in (Status.pending_coordinator, Status.changes_requested):
+        if not can_coordinate(user, spec):
+            raise WorkflowError("This step belongs to the coordinator of this specialty (or an administrator).")
+        if decision not in ("approve", "reject"):
+            raise WorkflowError("Choose approve or reject.")
+        new = Status.pending_supervisor if decision == "approve" else Status.rejected
+    elif old == Status.pending_supervisor:
+        if user.role != Role.supervisor:
+            raise WorkflowError("This step belongs to the supervisor.")
+        if decision not in ("approve", "return", "reject"):
+            raise WorkflowError("Choose approve, return or reject.")
+        new = {"approve": Status.approved, "return": Status.pending_coordinator, "reject": Status.rejected}[decision]
+    else:
+        raise WorkflowError(f"This {kind} is not waiting for a review.")
+    if decision in ("return", "reject") and not comment.strip():
+        raise WorkflowError("Please add a comment explaining the decision.")
+    if kind == "proposal" and decision == "approve" and old == Status.pending_supervisor and item.client is None:
+        raise WorkflowError("Assign a client before approving: there is nobody to send this proposal to.")
+
+    item.status = new
+    db.add(Review(item_type=kind, item_id=item.id, reviewer_id=user.id, reviewer_role=user.role, decision=decision,
+                  comment=comment.strip(), from_status=old,
+                  to_status=Status.sent if (kind, new) == ("briefing", Status.approved) else new))
+    title = item.title if kind == "proposal" else f"{spec.name} {item.run.period} briefing"
+    link = f"/{kind}s/{item.id}"
+    if new == Status.pending_supervisor:
+        notify_role(db, Role.supervisor, f"For your decision: {title}", f"Approved by {user.name}. {comment}".strip(), link)
+    elif new == Status.pending_coordinator:
+        notify_coordinator(db, spec, f"Changes requested by the supervisor: {title}", comment, link)
+    elif new == Status.rejected and user.role == Role.supervisor:
+        notify_coordinator(db, spec, f"Rejected by the supervisor: {title}", comment, link)
+    elif new == Status.approved and kind == "briefing":
+        deliver_briefing(db, item)
+    elif new == Status.approved:
+        notify_coordinator(db, spec, f"Approved: {title}",
+                           f"It will go to {item.client.name} in their next report.", link)
+    return item
+
+
+EDITABLE = {"briefing": {"summary", "sections"}, "proposal": {"title", "content"}}
+
+
+def edit_item(db: Session, kind: str, item, user: User, changes: dict) -> None:
+    if item.status not in (Status.pending_coordinator, Status.changes_requested) or not can_coordinate(user, item_specialty(item)):
+        raise WorkflowError("Only the coordinator can edit, and only while the item is with them.")
+    unknown = set(changes) - EDITABLE[kind]
+    if unknown:
+        raise WorkflowError(f"Cannot edit: {', '.join(sorted(unknown))}")
+    for k, v in changes.items():
+        setattr(item, k, {**item.content, **v} if k == "content" else v)
+
+
+def regenerate(db: Session, kind: str, item, user: User, feedback: str = "") -> None:
+    """Ask the agent for a new version, taking the feedback (and the client's comment) into account."""
+    if item.status not in (Status.pending_coordinator, Status.changes_requested, Status.failed, Status.rejected):
+        raise WorkflowError("This item cannot be regenerated in its current state.")
+    if not can_coordinate(user, item_specialty(item)):
+        raise WorkflowError("Only the coordinator of this specialty (or an administrator) can do this.")
+    if kind == "proposal":
+        if item.status == Status.changes_requested and item.client_comment:
+            feedback = f"The client asked for these changes: {item.client_comment}\n{feedback}".strip()
+        item.version += 1
+    item.status, item.error = Status.generating, None
+    jobs.enqueue(db, f"generate_{kind}", item.id, feedback)
+
+
+# ------------------------------------------------------------------ delivery to clients
+
+def _source_urls(run: PipelineRun | None) -> dict[str, str]:
+    return {_article_dict(a)["source_id"]: a.url for a in run.articles} if run else {}
+
+
+def deliver_briefing(db: Session, b: Briefing) -> None:
+    clients = eligible_clients(db, b.run.specialty)
+    sources = _source_urls(b.run)
+    for c in clients:
+        email_user(db, c, *emails.briefing(c, b, sources))
+    b.status, b.sent_at, b.recipients = Status.sent, utcnow(), len(clients)
+
+
+def send_report(db: Session, client: User) -> Report | None:
+    """E-mail the client every proposal approved for them since their last report. None if there is nothing to send."""
+    if not (client.subscription and client.subscription.is_active):
+        raise WorkflowError(f"{client.name} has no active subscription.")
+    proposals = db.scalars(select(Proposal).where(Proposal.client_id == client.id, Proposal.status == Status.approved)
+                           .order_by(Proposal.id)).all()
+    client.next_report_at = utcnow() + timedelta(days=client.report_frequency.days)
+    if not proposals:
+        return None
+    report = Report(client_id=client.id, proposal_count=len(proposals))
+    db.add(report)
+    db.flush()
+    items = []
+    for p in proposals:
+        token = secrets.token_urlsafe(32)
+        p.status, p.sent_at, p.report_id, p.response_token_hash = Status.sent, utcnow(), report.id, hash_token(token)
+        p.responded_at, p.client_comment = None, ""
+        items.append((p, token))
+    email_user(db, client, *emails.report(client, items))
+    return report
+
+
+def send_due_reports() -> int:
+    """Send the report of every client whose next report is due. Run daily by the scheduler."""
+    sent = 0
+    with SessionLocal() as db:
+        now = utcnow()
+        clients = db.scalars(select(User).join(Subscription, Subscription.user_id == User.id).where(
+            User.role == Role.client, User.active.is_(True), Subscription.status == SubscriptionStatus.active)).all()
+        for c in clients:
+            if c.next_report_at is None or as_utc(c.next_report_at) <= now:
+                sent += send_report(db, c) is not None
+        db.commit()
+    jobs.after_commit()
+    return sent
+
+
+def find_proposal_by_token(db: Session, token: str) -> Proposal | None:
+    return db.scalar(select(Proposal).where(Proposal.response_token_hash == hash_token(token)))
+
+
+def client_respond(db: Session, p: Proposal, action: str, comment: str = "") -> Proposal:
+    """The client's answer to a proposal: accept, decline, or ask for changes."""
+    if p.status != Status.sent:
+        raise WorkflowError("This proposal has already been answered." if p.responded_at else "This proposal is not open for an answer.")
+    if action not in ("accept", "decline", "changes"):
+        raise WorkflowError("Choose accept, decline or changes.")
+    comment = comment.strip()
+    if action == "changes" and not comment:
+        raise WorkflowError("Please describe the changes you would like.")
+    client, spec, old, link = p.client, p.idea.specialty, p.status, f"/proposals/{p.id}"
+    p.responded_at, p.client_comment, p.response_token_hash = utcnow(), comment, None
+    if action == "accept":
+        p.status = Status.accepted
+        notify_coordinator(db, spec, f"Accepted by {client.name}: {p.title}",
+                           "Register it as a project to start tracking its progress.", link)
+    elif action == "changes":
+        p.status = Status.changes_requested
+        notify_coordinator(db, spec, f"{client.name} asked for changes: {p.title}", comment, link)
+    else:
+        # Offer it to the next eligible client; it is already approved, so it goes out in their next report.
+        p.declined_by = [*p.declined_by, client.id]
+        nxt = _next_client(db, spec, p.declined_by)
+        if nxt:
+            p.status, p.client_id = Status.approved, nxt.id
+            note = f"It will be offered to {nxt.name} in their next report."
+        else:
+            p.status = Status.declined
+            note = "No other eligible client is available."
+        notify_coordinator(db, spec, f"Declined by {client.name}: {p.title}", f"{comment}\n{note}".strip(), link)
+    db.add(Review(item_type="proposal", item_id=p.id, reviewer_id=client.id, reviewer_role=Role.client,
+                  decision=action, comment=comment, from_status=old, to_status=p.status))
+    return p
+
+
+# ------------------------------------------------------------------ projects
+
+def register_project(db: Session, user: User, client: User, title: str, study_type: StudyType,
+                     specialty: Specialty | None, proposal: Proposal | None = None, target_journal: str = "") -> Project:
+    """Registered by hand by the team once the client has agreed."""
+    if proposal is not None:
+        if proposal.status != Status.accepted:
+            raise WorkflowError("The client has not accepted this proposal.")
+        if proposal.project is not None:
+            raise WorkflowError("This proposal is already registered as a project.")
+    project = Project(client_id=client.id, proposal=proposal, specialty_id=specialty.id if specialty else None,
+                      coordinator_id=(specialty.responsible_id if specialty else None) or user.id,
+                      title=title.strip(), study_type=study_type, target_journal=target_journal.strip())
+    project.updates.append(ProjectUpdate(stage="accepted", note="Project registered.", shared=True, author_id=user.id))
+    db.add(project)
+    db.flush()
+    email_user(db, client, f"Your project is registered: {project.title}",
+               f"Hello {client.name},\n\nYour research project \"{project.title}\" is now registered with Innovastat. "
+               f"You can follow its progress here: {emails.app_url(f'/projects/{project.id}')}")
+    return project
+
+
+def add_project_update(db: Session, project: Project, user: User, stage: str, note: str = "", shared: bool = False) -> ProjectUpdate:
+    if stage not in PROJECT_STAGES:
+        raise WorkflowError("Unknown stage.")
+    note = note.strip()
+    if stage == project.stage and not note:
+        raise WorkflowError("Change the stage or add a note.")
+    moved = stage != project.stage
+    project.stage = stage
+    update = ProjectUpdate(stage=stage, note=note, shared=shared, author_id=user.id)
+    project.updates.append(update)
+    if moved or (shared and note):
+        label = stage.replace("_", " ")
+        email_user(db, project.client, f"Project update: {project.title}",
+                   f"Hello {project.client.name},\n\nYour project \"{project.title}\" is now at: {label}."
+                   + (f"\n\nNote from the team: {note}" if shared and note else "")
+                   + f"\n\nFollow it here: {emails.app_url(f'/projects/{project.id}')}")
+    return update
+
+
+# ------------------------------------------------------------------ on-request agent work
+
+def request_validity_check(db: Session, user: User, specialty: Specialty, text: str) -> AgentTask:
+    if len(text.strip()) < 20:
+        raise WorkflowError("Describe the idea in a sentence or two.")
+    task = AgentTask(kind="validity_check", specialty_id=specialty.id, requested_by_id=user.id, input=text.strip())
+    db.add(task)
+    db.flush()
+    jobs.enqueue(db, "agent_task", task.id)
+    return task
+
+
+def request_concern(db: Session, user: User, proposal: Proposal, question: str) -> AgentTask:
+    if not question.strip():
+        raise WorkflowError("Write your question or concern.")
+    task = AgentTask(kind="concern", proposal_id=proposal.id, specialty_id=proposal.idea.specialty_id,
+                     requested_by_id=user.id, input=question.strip())
+    db.add(task)
+    db.flush()
+    jobs.enqueue(db, "agent_task", task.id)
+    return task
+
+
+def run_agent_task(task_id: int, final_attempt: bool = True) -> None:
+    with SessionLocal() as db:
+        task = db.get(AgentTask, task_id)
+        if task is None:
+            return
+        agent = get_agent()
+        try:
+            if task.kind == "validity_check":
+                spec = task.specialty
+                item = agent.draft_idea(spec.full_name, task.input)
+                existing, errors = literature.duplicate_check(item.pubmed_query or item.title, item.study_type == "meta_analysis")
+                idea = _new_idea(item, spec, origin="team", created_by_id=task.requested_by_id)
+                db.add(idea)
+                db.flush()
+                out = agent.validity_check(spec.full_name, _idea_dict(idea), [r.to_prompt_dict() for r in existing])
+                task.idea_id = idea.id
+                task.output = {**out.model_dump(), "search_errors": errors,
+                               "existing": [{"source_id": r.source_id, "title": r.title, "url": r.url} for r in existing]}
+                link = "/ideas"
+            else:
+                p = db.get(Proposal, task.proposal_id)
+                out = agent.concern({"title": p.title, **p.content}, task.input, _records(p.idea.run))
+                task.output = out.model_dump()
+                link = f"/proposals/{p.id}"
+            task.status, task.error = "done", None
+            notify(db, task.requested_by, "The agent has answered your request", task.input[:200], link, email=False)
+            db.commit()
+        except Exception as e:  # noqa: BLE001
+            db.rollback()
+            task = db.get(AgentTask, task_id)
+            task.error = _fail(e, final_attempt)
+            if final_attempt:
+                task.status = "failed"
+            db.commit()
+            raise
