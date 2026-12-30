@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { api, Item, Specialty, STUDY_LABEL, User } from "../api";
+import { api, DATA_LABEL, Item, Specialty, STUDY_LABEL, User } from "../api";
 import { Badge, Err, PicoTable, Scores, SourceLink, useLoad, usePoll } from "../components";
 
 /** One ranked idea, with its scores and the action to get a full proposal. */
@@ -15,7 +15,9 @@ export function IdeaRow({ idea, canAct, onChange }: { idea: Item; canAct: boolea
       <div className="idea-head">
         <div>
           {idea.rank && <span className="rank">#{idea.rank}</span>} <strong>{idea.title}</strong>{" "}
-          <span className="tag">{STUDY_LABEL[idea.study_type]}</span> {idea.origin === "team" && <span className="tag">Team idea</span>}
+          <span className="tag plain">{STUDY_LABEL[idea.study_type] ?? idea.study_type}</span>{" "}
+          {idea.data_source && <span className={`tag plain data-${idea.data_source}`} title="Where the data comes from">{DATA_LABEL[idea.data_source]}</span>}{" "}
+          {idea.origin === "team" && <span className="tag">Team idea</span>}
         </div>
         <div className="row">
           <Scores scores={idea.scores} compact /> <span className="overall" title="Mean of the four scores">{idea.overall.toFixed(1)}</span>
@@ -32,6 +34,7 @@ export function IdeaRow({ idea, canAct, onChange }: { idea: Item; canAct: boolea
         <PicoTable pico={idea.pico} />
         <h3>Design</h3><p className="pre">{idea.design_summary}</p>
         <h3>Rationale and novelty</h3><p className="pre">{idea.rationale}</p>
+        {idea.data_requirements && <><h3>What the researcher must have or provide</h3><p className="pre">{idea.data_requirements}</p></>}
         <h3>Feasibility</h3><p className="pre">{idea.feasibility}</p>
         {canAct && !idea.proposal_id && <button className="link" onClick={() => act(`/ideas/${idea.id}/archive`)}>Remove from the list</button>}
       </details>
@@ -45,6 +48,8 @@ const VERDICT: Record<string, string> = { proceed: "Proceed", revise: "Revise fi
 export default function Ideas({ me }: { me: User }) {
   const [specialty, setSpecialty] = useState("");
   const [text, setText] = useState("");
+  const [kind, setKind] = useState("");
+  const [source, setSource] = useState("");
   const [err, setErr] = useState("");
   const specs = useLoad<Specialty[]>(() => api("/specialties"));
   const ideas = useLoad<Item[]>(() => api(`/ideas${specialty ? `?specialty_id=${specialty}` : ""}`), [specialty]);
@@ -66,6 +71,16 @@ export default function Ideas({ me }: { me: User }) {
           <option value="">Every specialty</option>
           {specs.data?.map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
         </select>
+        <select value={kind} onChange={(e) => setKind(e.target.value)}>
+          <option value="">Every study type</option>
+          {[...new Set(ideas.data?.map((i) => i.study_type))].map((k) => <option key={k} value={k}>{STUDY_LABEL[k] ?? k}</option>)}
+        </select>
+        <select value={source} onChange={(e) => setSource(e.target.value)}>
+          <option value="">Any data source</option>
+          {Object.entries(DATA_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+      </div>
+      <div className="row" style={{ marginTop: ".5rem" }}>
         <span className="muted small">Ranked by the mean of novelty, publishability, strength and applicability (each out of 10). Clients never see this list.</span>
       </div>
 
@@ -100,7 +115,8 @@ export default function Ideas({ me }: { me: User }) {
 
       <div className="card">
         {ideas.data?.length === 0 && <p className="muted">No ideas yet. They appear after a monthly run.</p>}
-        {ideas.data?.map((i) => <IdeaRow key={i.id} idea={i} canAct={canAct} onChange={ideas.reload} />)}
+        {ideas.data?.filter((i) => (!kind || i.study_type === kind) && (!source || i.data_source === source))
+          .map((i) => <IdeaRow key={i.id} idea={i} canAct={canAct} onChange={ideas.reload} />)}
       </div>
     </>
   );

@@ -31,15 +31,15 @@ def monthly_scan(query: str, specialty_name: str, period: str) -> tuple[list[Rec
     return records, errors
 
 
-def duplicate_check(query: str, meta_analysis: bool) -> tuple[list[Record], list[str]]:
-    """Existing systematic reviews / meta-analyses / registrations that may overlap an idea."""
+def duplicate_check(query: str, review: bool) -> tuple[list[Record], list[str]]:
+    """Existing work that may overlap an idea. For a review: published reviews and PROSPERO registrations."""
     if get_settings().literature_mode == "mock":
         return mock.duplicates(query), []
     records, errors = [], []
     review_filter = '(systematic review[pt] OR meta-analysis[pt] OR "systematic review"[ti])'
     try:
         records.extend(pubmed.search(f"({query}) AND {review_filter}", max_results=15))
-        if not meta_analysis:
+        if not review:
             records.extend(pubmed.search(query, max_results=10))
     except Exception as e:  # noqa: BLE001
         errors.append(f"PubMed: {e}")
@@ -47,7 +47,7 @@ def duplicate_check(query: str, meta_analysis: bool) -> tuple[list[Record], list
         records.extend(clinicaltrials.search(query, max_results=10))
     except Exception as e:  # noqa: BLE001
         errors.append(f"ClinicalTrials.gov: {e}")
-    if meta_analysis:
+    if review:
         try:
             records.extend(prospero.search(query))
         except Exception as e:  # noqa: BLE001

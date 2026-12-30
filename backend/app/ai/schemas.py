@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from ..studies import DATA_SOURCES, STUDY_TYPES
+
 
 class WebItem(BaseModel):
     category: Literal["guideline", "news", "dataset"]
@@ -64,15 +66,25 @@ class Scores(BaseModel):
     rationale: str = Field(description="One or two sentences justifying the scores")
 
 
+StudyTypeKey = Literal[tuple(STUDY_TYPES)]
+DataSourceKey = Literal[tuple(DATA_SOURCES)]
+
+
 class IdeaItem(BaseModel):
     gap_number: int = Field(description="Number of the gap this idea addresses (1-based, from the supplied list); 0 if none")
     title: str
-    study_type: Literal["original_article", "meta_analysis"]
+    study_type: StudyTypeKey = Field(description="The design that best answers the question; 'other' only if none fits")
     research_question: str
     pico: Pico
-    design_summary: str = Field(description="Study design in 2-4 sentences (e.g. retrospective cohort, RCT, SR/MA)")
+    design_summary: str = Field(description="Study design in 2-4 sentences")
     rationale: str = Field(description="How the study addresses the gap and why it is novel")
-    feasibility: str = Field(description="Data (name the public dataset if one fits), sample, setting, resources, main risks")
+    data_source: DataSourceKey = Field(description="Where the study's data comes from")
+    data_requirements: str = Field(
+        description="What the researcher must have or provide to do this study: e.g. access to their hospital's records "
+                    "for a named patient group and period with an approximate number needed, a patient with the condition "
+                    "(case report), cost data, a named public dataset, or nothing beyond library access for a review"
+    )
+    feasibility: str = Field(description="Sample, setting, resources, approvals needed and main risks")
     estimated_duration_months: int
     pubmed_query: str = Field(
         description="PubMed search string (MeSH and keywords) to look for existing reviews or studies on this exact question"
@@ -106,13 +118,17 @@ class ProposalOutput(BaseModel):
     study_design: str
     population_and_eligibility: str
     data_sources_or_search_strategy: str = Field(
-        description="Original article: data sources/recruitment. Meta-analysis: databases, search string, dates."
+        description="Reviews: databases, search string, dates. Other designs: data sources, recruitment, variables."
+    )
+    required_from_researcher: str = Field(
+        description="Plainly, what the client must have or provide for this study to go ahead (institutional data and "
+                    "approvals, patients, cost data, dataset access, time), so they can judge it before accepting"
     )
     outcomes: str
-    sample_size_or_power: str
+    sample_size_or_power: str = Field(description="Sample size or power; for designs where it does not apply, say so and why")
     statistical_analysis: str
-    risk_of_bias_and_quality: str
-    ethics_and_registration: str = Field(description="IRB/ethics; PROSPERO registration for meta-analyses")
+    risk_of_bias_and_quality: str = Field(description="Bias and quality, with the reporting guideline that applies (PRISMA, STROBE, CARE, CONSORT, CHEERS, STARD, TRIPOD, COREQ...)")
+    ethics_and_registration: str = Field(description="Ethics approval and consent (including patient consent for case reports); PROSPERO or trial registration where it applies")
     timeline: list[TimelineStep]
     expected_impact: str
     target_journals: list[str]

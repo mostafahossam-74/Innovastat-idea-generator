@@ -29,9 +29,10 @@ from .config import get_settings
 from .db import SessionLocal
 from .models import (
     PROJECT_STAGES, AgentTask, Article, Briefing, ClientSpecialty, Gap, Idea, PipelineRun, Project,
-    ProjectUpdate, Proposal, Report, Review, Role, RunStatus, Specialty, Status, StudyType, Subscription,
+    ProjectUpdate, Proposal, Report, Review, Role, RunStatus, Specialty, Status, Subscription,
     SubscriptionStatus, User, as_utc, utcnow,
 )
+from .studies import DATA_SOURCES, STUDY_TYPES, is_review
 from .notifications import email_user, notify, notify_coordinator, notify_role
 
 log = logging.getLogger(__name__)
@@ -71,9 +72,10 @@ def _gap_dict(g: Gap) -> dict:
 
 
 def _idea_dict(i: Idea) -> dict:
-    return {"title": i.title, "study_type": i.study_type.value, "research_question": i.research_question,
+    return {"title": i.title, "study_type": STUDY_TYPES.get(i.study_type, i.study_type), "research_question": i.research_question,
             "pico": i.pico, "design_summary": i.design_summary, "rationale": i.rationale,
-            "feasibility": i.feasibility, "estimated_duration_months": i.estimated_duration_months}
+            "feasibility": i.feasibility, "estimated_duration_months": i.estimated_duration_months,
+            "data_source": DATA_SOURCES.get(i.data_source, i.data_source), "data_requirements": i.data_requirements}
 
 
 def item_specialty(item) -> Specialty:
@@ -240,9 +242,10 @@ def _new_idea(item, spec: Specialty, run: PipelineRun | None = None, gap: Gap | 
     s = item.scores
     scores = [max(1, min(10, v)) for v in (s.novelty, s.publishability, s.strength, s.applicability)]
     return Idea(
-        specialty_id=spec.id, run=run, gap=gap, title=item.title, study_type=StudyType(item.study_type),
+        specialty_id=spec.id, run=run, gap=gap, title=item.title, study_type=item.study_type,
         research_question=item.research_question, pico=item.pico.model_dump(), design_summary=item.design_summary,
-        rationale=item.rationale, feasibility=item.feasibility, estimated_duration_months=item.estimated_duration_months,
+        rationale=item.rationale, feasibility=item.feasibility,
+        data_source=item.data_source, data_requirements=item.data_requirements, estimated_duration_months=item.estimated_duration_months,
         pubmed_query=item.pubmed_query, novelty=scores[0], publishability=scores[1], strength=scores[2],
         applicability=scores[3], overall=round(sum(scores) / 4, 2), score_rationale=s.rationale, **extra,
     )
@@ -321,7 +324,7 @@ def generate_proposal(proposal_id: int, feedback: str = "", final_attempt: bool 
             return
         idea = p.idea
         try:
-            existing, errors = literature.duplicate_check(idea.pubmed_query or idea.title, idea.study_type == StudyType.meta_analysis)
+            existing, errors = literature.duplicate_check(idea.pubmed_query or idea.title, is_review(idea.study_type))
             existing_dicts = [r.to_prompt_dict() for r in existing]
             client = f"{p.client.name}, {p.client.title}. Interests: {p.client.research_interests}" if p.client else ""
             out = get_agent().proposal(idea.specialty.full_name, _idea_dict(idea), _gap_dict(idea.gap) if idea.gap else None,
@@ -516,7 +519,7 @@ def client_respond(db: Session, p: Proposal, action: str, comment: str = "") -> 
 
 # ------------------------------------------------------------------ projects
 
-def register_project(db: Session, user: User, client: User, title: str, study_type: StudyType,
+def register_project(db: Session, user: User, client: User, title: str, study_type: str,
                      specialty: Specialty | None, proposal: Proposal | None = None, target_journal: str = "") -> Project:
     """Registered by hand by the team once the client has agreed."""
     if proposal is not None:
@@ -588,7 +591,7 @@ def run_agent_task(task_id: int, final_attempt: bool = True) -> None:
             if task.kind == "validity_check":
                 spec = task.specialty
                 item = agent.draft_idea(spec.full_name, task.input)
-                existing, errors = literature.duplicate_check(item.pubmed_query or item.title, item.study_type == "meta_analysis")
+                existing, errors = literature.duplicate_check(item.pubmed_query or item.title, is_review(item.study_type))
                 idea = _new_idea(item, spec, origin="team", created_by_id=task.requested_by_id)
                 db.add(idea)
                 db.flush()

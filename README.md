@@ -2,7 +2,7 @@
 
 A subscription SaaS for individual researchers and doctors, in the same family as InnovaEvidence and
 InnovaHospital. A client subscribes to a specialty. Every month an AI agent follows that specialty,
-finds research gaps, ranks study ideas, and writes full proposals for the strongest ones. The
+finds research gaps, ranks study ideas of any design, and writes full proposals for the strongest ones. The
 Innovastat team reviews everything, and the client receives the approved proposals and a news and
 guidelines briefing by e-mail. Accepted proposals become projects whose progress the client can follow.
 
@@ -40,6 +40,21 @@ their own projects.
                    → manuscript writing → submitted → under review → published
                    (updated by hand; the client sees the stage and any notes shared with them)
 ```
+
+### Study types
+
+Ideas are not limited to one design. The agent picks whichever answers the question best
+(the list is in `backend/app/studies.py`):
+
+- **Evidence synthesis:** systematic review with meta-analysis, systematic, scoping and narrative reviews
+- **Observational:** retrospective and prospective cohorts, case-control, cross-sectional, surveys, case reports and case series, public dataset or registry analyses
+- **Other designs:** randomized and pilot trials, diagnostic accuracy, prediction models, health economic evaluations, qualitative, mixed-methods, quality improvement
+
+Every idea also records **where its data comes from** (published literature, the researcher's own
+institution, new data collection, a public dataset, or a mix) and **what the researcher must have or
+provide**, for example access to their hospital's records for a given patient group. The coordinator
+sees this when choosing the client, and the proposal the client receives has a section
+"What you would need to provide".
 
 On request, the agent also:
 
@@ -186,7 +201,7 @@ After changing a model, create a migration with `cd backend && alembic revision 
 cd backend && python -m pytest
 ```
 
-The 34 tests cover the monthly run and ranking, the coordinator → supervisor → report → client →
+The 35 tests cover the monthly run and ranking, the coordinator → supervisor → report → client →
 project path, what clients can and cannot see, declines and change requests, on-request proposals,
 validity checks and concerns, briefing delivery, report scheduling, manual and Stripe billing
 (checkout request, webhook signature and events), sign-in, invites and roles, sign-in limits, job

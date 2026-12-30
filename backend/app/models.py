@@ -65,11 +65,6 @@ class RunStatus(str, enum.Enum):
     failed = "failed"
 
 
-class StudyType(str, enum.Enum):
-    original_article = "original_article"
-    meta_analysis = "meta_analysis"
-
-
 class ReportFrequency(str, enum.Enum):
     biweekly = "biweekly"  # every 2 weeks
     monthly = "monthly"
@@ -350,12 +345,14 @@ class Idea(Base):
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
     title: Mapped[str] = mapped_column(Text)
-    study_type: Mapped[StudyType] = mapped_column(Enum(StudyType))
+    study_type: Mapped[str] = mapped_column(String(40))  # a key of studies.STUDY_TYPES
     research_question: Mapped[str] = mapped_column(Text)
     pico: Mapped[dict] = mapped_column(JSON, default=dict)
     design_summary: Mapped[str] = mapped_column(Text, default="")
     rationale: Mapped[str] = mapped_column(Text, default="")
     feasibility: Mapped[str] = mapped_column(Text, default="")
+    data_source: Mapped[str] = mapped_column(String(30), default="")  # a key of studies.DATA_SOURCES
+    data_requirements: Mapped[str] = mapped_column(Text, default="")  # what the researcher must have or provide
     estimated_duration_months: Mapped[int] = mapped_column(Integer, default=6)
     pubmed_query: Mapped[str] = mapped_column(Text, default="")
 
@@ -472,7 +469,7 @@ class Project(Base):
     specialty_id: Mapped[int | None] = mapped_column(ForeignKey("specialties.id"), nullable=True)
     coordinator_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     title: Mapped[str] = mapped_column(Text)
-    study_type: Mapped[StudyType] = mapped_column(Enum(StudyType))
+    study_type: Mapped[str] = mapped_column(String(40))  # a key of studies.STUDY_TYPES
     stage: Mapped[str] = mapped_column(String(30), default="accepted")
     target_journal: Mapped[str] = mapped_column(String(200), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

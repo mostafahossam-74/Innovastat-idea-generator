@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api, date, Item, Specialty, STAGE_LABEL, STAGES, STUDY_LABEL, User } from "../api";
 import { Err, StageTrack, useLoad } from "../components";
 
-const EMPTY = { client_id: "", title: "", study_type: "original_article", specialty_id: "", target_journal: "" };
+const EMPTY = { client_id: "", title: "", study_type: "retrospective_cohort", specialty_id: "", target_journal: "" };
 
 export function Projects({ me }: { me: User }) {
   const staff = me.role !== "client";
@@ -54,7 +54,7 @@ export function Projects({ me }: { me: User }) {
         <Link key={p.id} to={`/projects/${p.id}`} className="card" style={{ display: "block", color: "inherit", textDecoration: "none" }}>
           <div className="row between">
             <strong>{p.title}</strong>
-            <span className="muted small">{staff ? `${p.client} · ` : ""}{STUDY_LABEL[p.study_type]}{p.specialty ? ` · ${p.specialty}` : ""}</span>
+            <span className="muted small">{staff ? `${p.client} · ` : ""}{(STUDY_LABEL[p.study_type] ?? p.study_type)}{p.specialty ? ` · ${p.specialty}` : ""}</span>
           </div>
           <StageTrack stage={p.stage} />
           <div className="small muted">Updated {date(p.updated_at)}{staff && p.coordinator ? ` · coordinator: ${p.coordinator}` : ""}</div>
@@ -83,7 +83,7 @@ export function ProjectDetail({ me }: { me: User }) {
     <>
       <p className="small"><Link to={staff ? "/projects" : "/"}>← {staff ? "Projects" : "My projects"}</Link></p>
       <h1>{p.title}</h1>
-      <p className="muted">{STUDY_LABEL[p.study_type]}{p.specialty ? ` · ${p.specialty}` : ""}{staff ? ` · ${p.client}` : ""}
+      <p className="muted">{(STUDY_LABEL[p.study_type] ?? p.study_type)}{p.specialty ? ` · ${p.specialty}` : ""}{staff ? ` · ${p.client}` : ""}
         {p.target_journal ? ` · target journal: ${p.target_journal}` : ""}
         {staff && p.proposal_id && <> · <Link to={`/proposals/${p.proposal_id}`}>proposal</Link></>}</p>
       <div className="card"><StageTrack stage={p.stage} /></div>

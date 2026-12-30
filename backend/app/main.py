@@ -16,11 +16,12 @@ from .config import get_settings
 from .db import get_db, migrate
 from .models import (
     PROJECT_STAGES, STAFF_ROLES, AgentTask, Briefing, Idea, Job, JobStatus, Notification, PipelineRun, Plan,
-    Project, Proposal, ReportFrequency, Review, Role, Specialty, Status, StudyType, Subscription,
+    Project, Proposal, ReportFrequency, Review, Role, Specialty, Status, Subscription,
     SubscriptionStatus, User, utcnow,
 )
 from .notifications import notify_role
 from .pipeline import WorkflowError
+from .studies import DATA_SOURCES, STUDY_TYPES
 
 logging.basicConfig(level=logging.INFO)
 
@@ -183,9 +184,10 @@ def ser_idea(i: Idea) -> dict:
     p = i.proposal
     return {"id": i.id, "specialty": i.specialty.full_name, "specialty_id": i.specialty_id, "run_id": i.run_id,
             "period": i.run.period if i.run else None, "origin": i.origin, "gap_id": i.gap_id,
-            "gap_title": i.gap.title if i.gap else None, "title": i.title, "study_type": i.study_type.value,
+            "gap_title": i.gap.title if i.gap else None, "title": i.title, "study_type": i.study_type,
             "research_question": i.research_question, "pico": i.pico, "design_summary": i.design_summary,
             "rationale": i.rationale, "feasibility": i.feasibility,
+            "data_source": i.data_source, "data_requirements": i.data_requirements,
             "estimated_duration_months": i.estimated_duration_months, "pubmed_query": i.pubmed_query,
             "scores": {"novelty": i.novelty, "publishability": i.publishability, "strength": i.strength,
                        "applicability": i.applicability}, "overall": i.overall, "score_rationale": i.score_rationale,
@@ -202,7 +204,7 @@ def ser_task(t: AgentTask) -> dict:
 def ser_proposal(p: Proposal, db: Session | None = None) -> dict:
     idea = p.idea
     d = _base(p) | {"type": "proposal", "title": p.title, "idea_id": idea.id, "specialty": idea.specialty.full_name,
-                    "specialty_id": idea.specialty_id, "study_type": idea.study_type.value, "version": p.version,
+                    "specialty_id": idea.specialty_id, "study_type": idea.study_type, "version": p.version,
                     "client_id": p.client_id, "client": p.client.name if p.client else None,
                     "overall": idea.overall, "rank": idea.rank, "origin": idea.origin,
                     "sent_at": _iso(p.sent_at), "responded_at": _iso(p.responded_at),
@@ -221,14 +223,15 @@ def ser_proposal(p: Proposal, db: Session | None = None) -> dict:
 
 def ser_client_proposal(p: Proposal) -> dict:
     """What a client may see of a proposal that was e-mailed to them."""
-    return {"id": p.id, "title": p.title, "status": p.status.value, "study_type": p.idea.study_type.value,
+    return {"id": p.id, "title": p.title, "status": p.status.value, "study_type": p.idea.study_type,
+            "data_source": p.idea.data_source,
             "specialty": p.idea.specialty.full_name, "content": p.content, "sent_at": _iso(p.sent_at),
             "responded_at": _iso(p.responded_at), "client_comment": p.client_comment,
             "project_id": p.project.id if p.project else None}
 
 
 def ser_project(p: Project, viewer: User, full: bool = False) -> dict:
-    d = {"id": p.id, "title": p.title, "study_type": p.study_type.value, "stage": p.stage,
+    d = {"id": p.id, "title": p.title, "study_type": p.study_type, "stage": p.stage,
          "stage_index": PROJECT_STAGES.index(p.stage), "target_journal": p.target_journal,
          "specialty": p.specialty.full_name if p.specialty else None, "client": p.client.name, "client_id": p.client_id,
          "coordinator": p.coordinator.name if p.coordinator else None, "coordinator_id": p.coordinator_id,
@@ -926,7 +929,7 @@ def register_from_proposal(proposal_id: int, body: RegisterIn, db: Session = Dep
 class ProjectIn(BaseModel):
     client_id: int
     title: str
-    study_type: StudyType
+    study_type: str
     specialty_id: int | None = None
     target_journal: str = ""
 
@@ -948,6 +951,12 @@ def _project(db: Session, project_id: int, user: User) -> Project:
     if user.role == Role.client and p.client_id != user.id:
         raise HTTPException(404, "Project not found.")
     return p
+
+
+@app.get("/api/public/study-types")
+def study_types():
+    """Labels for study types and data sources, so every screen names them the same way."""
+    return {"study_types": STUDY_TYPES, "data_sources": DATA_SOURCES}
 
 
 @app.get("/api/project-stages")
@@ -974,6 +983,8 @@ def create_project(body: ProjectIn, db: Session = Depends(get_db), user: User = 
     client = _get(db, User, body.client_id, "Client")
     if client.role != Role.client or not body.title.strip():
         raise HTTPException(400, "Choose a client and enter a title.")
+    if body.study_type not in STUDY_TYPES:
+        raise HTTPException(400, "Unknown study type.")
     spec = _get(db, Specialty, body.specialty_id, "Specialty") if body.specialty_id else None
     project = _wf(pipeline.register_project, db, user, client, body.title, body.study_type, spec, None, body.target_journal)
     _done(db)
@@ -1045,7 +1056,8 @@ def respond_view(token: str, db: Session = Depends(get_db)):
     p = pipeline.find_proposal_by_token(db, token)
     if p is None:
         raise HTTPException(404, "This link is no longer valid. The proposal may already have been answered.")
-    return {"title": p.title, "client": p.client.name, "study_type": p.idea.study_type.value, "content": p.content}
+    return {"title": p.title, "client": p.client.name, "study_type": p.idea.study_type,
+            "data_source": p.idea.data_source, "content": p.content}
 
 
 @app.post("/api/public/respond/{token}", dependencies=[Depends(ratelimit.limit("respond", 60, 15 * MINUTE))])

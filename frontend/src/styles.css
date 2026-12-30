@@ -162,3 +162,6 @@ table.list { width: 100%; border-collapse: collapse; background: var(--card); bo
 .field textarea { min-height: 2.4rem; }
 details > summary { cursor: pointer; color: var(--brand); margin: .3rem 0; }
 .empty { color: var(--muted); padding: 1.2rem; text-align: center; background: var(--card); border: 1px dashed var(--line); border-radius: 12px; }
+.tag.plain { text-transform: none; }
+.tag.data-client_institution { background: var(--warn-soft); color: var(--warn); }
+.tag.data-published_literature, .tag.data-public_dataset { background: var(--ok-soft); color: var(--ok); }
