@@ -1,82 +1,121 @@
-# Innovastat Research Idea Network
+# Innovastat Research Network
 
-A SaaS platform for individual doctors, in the same family as InnovaEvidence and InnovaHospital.
-Doctors join a network organised by specialty. Each month an AI agent reads the new literature in
-each specialty, identifies research gaps, suggests studies (original articles and meta-analyses),
-and prepares full proposals for the ideas doctors accept. **Every AI output is reviewed by an
-Innovastat researcher and then approved by an administrator before it moves on.**
+A subscription SaaS for individual researchers and doctors, in the same family as InnovaEvidence and
+InnovaHospital. A client subscribes to a specialty. Every month an AI agent follows that specialty,
+finds research gaps, ranks study ideas, and writes full proposals for the strongest ones. The
+Innovastat team reviews everything, and the client receives the approved proposals and a news and
+guidelines briefing by e-mail. Accepted proposals become projects whose progress the client can follow.
 
-## Workflow
+**Clients never see gaps, ideas or draft proposals.** They see only what was e-mailed to them and
+their own projects.
+
+## How it works
 
 ```
- Monthly (1st of the month, for the previous month), per active specialty
- ┌──────────────────────────────────────────────────────────────────────────┐
- │ 1. Literature scan  PubMed + ClinicalTrials.gov → AI writes the monthly   │
- │                     update                       → researcher → admin     │
- │ 2. Gap analysis     AI identifies 4-8 research gaps → researcher → admin  │
- │                     (per gap)                                             │
- │ 3. Idea generation  AI proposes 1-3 studies per approved gap              │
- │                     → researcher → admin → sent to every doctor in the    │
- │                     specialty                                             │
- │ 4. Proposal         Doctor clicks "I'm interested" → duplicate check      │
- │                     (PubMed SR/MA, ClinicalTrials.gov, PROSPERO) → AI     │
- │                     writes the full proposal → researcher → admin →       │
- │                     delivered to the doctor                               │
- └──────────────────────────────────────────────────────────────────────────┘
+ CLIENT            registers, picks a specialty and a plan, pays monthly or annually
+                                        │
+ AI AGENT          every month, for each specialty and subspecialty
+ (automatic)       ├─ searches PubMed, ClinicalTrials.gov and the web
+                   │  (guidelines, news, public dataset releases)
+                   ├─ writes the news and guidelines briefing ───────────────┐
+                   ├─ identifies research gaps                               │
+                   ├─ suggests ideas and scores each one 1-10 on novelty,    │
+                   │  publishability, strength and applicability             │
+                   └─ writes a full proposal for the top 4 (set 3-5)         │
+                                        │                                    │
+ COORDINATOR       reviews, edits, asks the agent to rewrite or to           │
+ (or admin)        answer a concern, assigns the client ─────────────────────┤
+                                        │                                    │
+ SUPERVISOR        approves · returns for minor changes · rejects ───────────┤
+                                        │                                    │
+ E-MAIL            proposals go in the client's next report               briefing goes to
+                   (every 2 weeks, month or 2 months)                     every subscriber
+                                        │
+ CLIENT            Accept · Request changes · Decline   (buttons in the e-mail)
+                   ├─ changes  → coordinator revises → supervisor → next report
+                   ├─ decline  → offered to the next subscribed client
+                   └─ accept   → the team registers a project
+                                        │
+ PROJECT           accepted → protocol → ethics approval → data collection → analysis
+                   → manuscript writing → submitted → under review → published
+                   (updated by hand; the client sees the stage and any notes shared with them)
 ```
 
-Review rules (enforced by the API, see `backend/app/pipeline.py`):
+On request, the agent also:
 
-| Item status          | Who acts   | Decisions                                                        |
-|----------------------|------------|------------------------------------------------------------------|
-| `pending_researcher` | Researcher | approve → `pending_admin`, reject (comment required), edit       |
-| `pending_admin`      | Admin      | approve → `approved` (starts the next step), reject, return to researcher, edit |
-| `failed` / `rejected`| Team       | regenerate; the reviewers' comments go to the AI as feedback     |
+- **writes the proposal for any other idea** on the ranked list ("Prepare proposal");
+- **checks an idea the team brings**: it searches for existing work, assesses validity and novelty,
+  gives a verdict (proceed / revise / do not proceed), scores the idea and adds it to the list;
+- **answers a concern** about a proposal, with recommended changes.
 
-Every decision is kept in an audit trail. Doctors never see an item before the admin approves it.
+## Roles
 
-## Roles and accounts
-
-- **Admin:** manages specialties, their search queries, and the people in the network; approves doctor sign-ups; starts scans; gives the final approval at every step; retries failed background jobs.
-- **Researcher:** reviews and corrects each AI draft first.
-- **Doctor:** receives approved ideas, accepts or declines them, and receives the approved proposals.
-
-People sign in with email and password. Admins **invite** people, and the invitee gets an emailed link to set their password. Doctors can also **sign up** themselves, but can't sign in until an admin approves them. "Forgot password" emails a reset link. Passwords are hashed with scrypt, and sessions last 14 days. Only hashes of session and invite tokens are stored, and a password reset signs the user out everywhere.
-
-## Notifications
-
-Everyone has an in-app notification list. Emails go out for the events that need action:
-
-| Who | When |
+| Role | What they do |
 |---|---|
-| Researchers | A new literature update, gaps, ideas or a proposal is ready to review; the admin returned an item |
-| Admins | An item is waiting for final approval; a doctor signed up or accepted an idea; an AI step failed for good *(in-app only)* |
-| Doctors | A new idea was approved for them; their proposal is ready; their account was approved |
+| **Client** | Subscribes, chooses how often to get the report, answers proposals, follows their projects, reads sent briefings. |
+| **Project coordinator** | First reviewer for the specialties assigned to them. Edits, asks the agent for rewrites, assigns clients, sends reports early, registers projects and updates progress. |
+| **Supervisor** | One person for all specialties. Final decision on every proposal and briefing. |
+| **Administrator** | Everything a coordinator can do, in any specialty, plus accounts, plans, subscriptions, specialties and failed background jobs. |
 
-People can turn off emails in their profile. Without SMTP settings, emails are written to the server log instead of being sent.
+Each specialty has one coordinator (a coordinator or an administrator); a subspecialty uses its
+parent's unless it has its own. Review rules are enforced by the API (`backend/app/pipeline.py`),
+and every decision, including the client's, is kept in an audit trail.
+
+| Status | Who acts | Decisions |
+|---|---|---|
+| With coordinator / client asked for changes | Coordinator of the specialty | approve → supervisor, reject, edit, ask the agent to rewrite |
+| With supervisor | Supervisor | approve, return for minor changes (comment required), reject (comment required) |
+| Approved | — | waits for the client's next report (or "Send report now") |
+| Sent to client | Client | accept, request changes (comment required), decline |
+
+An idea is offered to **one client at a time**. A client subscribed to a main specialty is eligible
+for its subspecialties too; a client subscribed to a subspecialty gets only that one.
+
+## Subscriptions and payment
+
+Plans (name, monthly or yearly, price, currency) are managed by the administrator on the
+**Specialties & team** page. The two seeded plans have no price yet: set them there.
+
+- `BILLING_MODE=manual` (default): the client picks a plan, the administrators are notified, and an
+  administrator activates the subscription once payment is arranged (or gives complimentary access).
+- `BILLING_MODE=stripe`: the client pays by card through Stripe Checkout, and manages their card,
+  invoices and cancellation in Stripe's customer portal. Stripe's signed webhooks keep the
+  subscription status in step (paid, payment failed, cancelled).
+
+When a subscription lapses, the client can still sign in and follow their registered projects, but
+receives no new proposals or briefings.
+
+**To turn on Stripe:** create a product with a monthly and a yearly price in Stripe, paste each price
+ID (`price_…`) into the matching plan, add a webhook endpoint for
+`https://<your-domain>/api/billing/webhook` with the events `checkout.session.completed`,
+`customer.subscription.updated`, `customer.subscription.deleted` and `invoice.payment_failed`, and set
+`BILLING_MODE=stripe`, `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`.
 
 ## Screenshots
 
 | | |
 |---|---|
-| ![Admin dashboard](docs/screenshots/1-admin-dashboard.png) | ![Researcher reviewing the literature update](docs/screenshots/2-researcher-review-digest.png) |
-| ![Run pipeline: gaps and ideas](docs/screenshots/3-run-pipeline.png) | ![Doctor inbox](docs/screenshots/4-doctor-inbox.png) |
-| ![Admin approving a proposal](docs/screenshots/5-admin-proposal-review.png) | ![Proposal delivered to the doctor](docs/screenshots/6-doctor-proposal-delivered.png) |
-| ![Sign in](docs/screenshots/7-sign-in.png) | ![Approving doctor sign-ups](docs/screenshots/8-people-approvals.png) |
-| ![Invite link: set password](docs/screenshots/9-set-password.png) | ![Doctor notifications](docs/screenshots/10-notifications.png) |
+| ![Sign-up](docs/screenshots/1-signup.png) | ![Dashboard](docs/screenshots/2-dashboard.png) |
+| ![Ranked ideas](docs/screenshots/3-ranked-ideas.png) | ![Checking the team's own idea](docs/screenshots/4-own-idea-check.png) |
+| ![Coordinator's queue](docs/screenshots/5-queue.png) | ![Briefing review](docs/screenshots/6-briefing.png) |
+| ![Proposal review](docs/screenshots/7-proposal-review.png) | ![Clients and subscriptions](docs/screenshots/8-clients.png) |
+| ![Page behind the e-mail buttons](docs/screenshots/9-email-reply-page.png) | ![Project progress, team view](docs/screenshots/10-project-team-view.png) |
+| ![Client's projects](docs/screenshots/11-client-projects.png) | ![Client's briefing](docs/screenshots/12-client-briefing.png) |
+| ![Specialties, team and plans](docs/screenshots/13-specialties-team-plans.png) | |
 
 (Screenshots use the offline demo mode, so the content is placeholder text.)
 
 ## Architecture
 
-- **Backend:** Python, FastAPI, SQLAlchemy (SQLite by default, Postgres via `DATABASE_URL`), Alembic migrations (applied automatically at start-up), and APScheduler for the monthly run.
-- **Background jobs** (`backend/app/jobs.py`): every AI step and email is a job stored in the database. A worker thread inside the API process runs them, or run `python -m app.worker` separately with `WORKER_ENABLED=false` on the API. Jobs are queued in the same transaction as the change that caused them. Failures are retried up to 3 times with backoff (30 s, then 60 s), and jobs interrupted by a restart are picked up again. Jobs that still fail appear on the admin dashboard with a Retry button.
-- **AI agent:** Claude (`claude-opus-5-5`) through the official `anthropic` SDK. Each step is a single structured-output call (Pydantic schemas in `backend/app/ai/schemas.py`), so the output is always valid, typed JSON. Prompts tell the model to cite only the retrieved records, by PMID, NCT or CRD number. Server-side refusal fallback is enabled.
-- **Literature:** `backend/app/literature/`
-  - PubMed via NCBI E-utilities: records added during the month, plus a search for existing systematic reviews and meta-analyses when checking for duplicates.
-  - ClinicalTrials.gov API v2: trials registered or updated during the month.
-  - PROSPERO: **off by default.** PROSPERO has no documented public API. The client is pluggable (`PROSPERO_ENABLED`, `PROSPERO_SEARCH_URL`); confirm access with CRD before enabling it. Without it, the duplicate check still covers published reviews through PubMed.
-  - Each source fails independently, and any failures are shown on the run.
+- **Backend:** Python, FastAPI, SQLAlchemy (SQLite by default, Postgres via `DATABASE_URL`), Alembic migrations (applied at start-up), and APScheduler (monthly run; daily check for reports that are due).
+- **Background jobs** (`backend/app/jobs.py`): every AI step and e-mail is a job stored in the database, run by a worker thread in the API process (or `python -m app.worker` with `WORKER_ENABLED=false` on the API). Failures are retried up to 3 times with backoff; jobs that still fail appear on the administrator's dashboard with a Retry button.
+- **AI agent** (`backend/app/ai/`): Claude (`claude-opus-5-5`) through the official `anthropic` SDK. Each step is a structured-output call (Pydantic schemas in `schemas.py`), so the output is always valid, typed JSON. The agent is told to cite only the records it was given.
+- **Sources** (`backend/app/literature/` and the agent's web search):
+  - PubMed via NCBI E-utilities, and ClinicalTrials.gov API v2.
+  - **Web search** for guidelines, news and public datasets, using Claude's web search tool. Each specialty has an editable list of guideline bodies and datasets to watch. Only URLs the search actually returned are kept as sources.
+  - PROSPERO: **off by default.** It has no documented public API. The client is pluggable (`PROSPERO_ENABLED`, `PROSPERO_SEARCH_URL`); confirm access with CRD before enabling it.
+  - Each source fails independently, and failures are shown on the run.
+- **E-mail** (`backend/app/emails.py`): reports and briefings are sent as text and HTML. Each proposal in a report has its own single-use reply link; opening it changes nothing until the client confirms on the page.
 - **Frontend:** React, TypeScript and Vite (`frontend/`).
 
 ## Running locally
@@ -91,20 +130,29 @@ cd backend && python -m app.seed && uvicorn app.main:app --reload --port 8000
 cd frontend && npm install && npm run dev   # http://localhost:5173
 ```
 
-`python -m app.seed` creates demo specialties and accounts. They all share the password `innovastat-demo` (change it with `SEED_DEMO_PASSWORD`):
-`admin@innovastat.example`, `sara@innovastat.example` (researcher), `omar@example.org` and `lina@example.org` (cardiology), `youssef@example.org` (endocrinology), `mona@example.org` (oncology).
+`python -m app.seed` creates demo data. Every account has the password `innovastat-demo` (change it with `SEED_DEMO_PASSWORD`):
 
-For a real deployment, skip the demo seed and create the first admin, then use the set-password link it prints:
+| Account | Role |
+|---|---|
+| `admin@innovastat.example` | Administrator (coordinates Oncology) |
+| `sara@innovastat.example` | Project coordinator (Cardiology, Heart failure, Endocrinology) |
+| `hany@innovastat.example` | Supervisor |
+| `omar@example.org` | Client, Cardiology, active |
+| `lina@example.org` | Client, Heart failure (a Cardiology subspecialty), active |
+| `youssef@example.org` | Client, Endocrinology, active |
+| `mona@example.org` | Client, Oncology, subscription not started |
+
+For a real deployment, skip the demo seed and create the first administrator, then use the set-password link it prints:
 
 ```bash
 cd backend && python -m app.seed --admin you@yourcompany.com "Your Name"
 ```
 
-> If you ran the earlier version, delete `backend/innovastat.db` once. It was created before migrations existed.
+> If you ran an earlier version, delete `backend/innovastat.db` once: the database layout changed.
 
-By default the app runs fully **offline**: `AI_MODE=mock` and `LITERATURE_MODE=mock` use sample
-data, so you can click through the whole workflow. To use the real agent, real sources and email,
-create `backend/.env`:
+By default the app runs fully **offline**: `AI_MODE=mock` and `LITERATURE_MODE=mock` use sample data,
+and e-mails are written to the server log, so you can click through the whole flow (reply links
+included). To use the real agent, real sources and e-mail, create `backend/.env`:
 
 ```env
 AI_MODE=claude
@@ -113,18 +161,22 @@ ANTHROPIC_API_KEY=...            # or run `ant auth login` once on this machine
 NCBI_API_KEY=...                 # optional; raises PubMed's rate limit from 3 to 10 requests/s
 NCBI_EMAIL=research@yourco.com   # NCBI asks API users to identify themselves
 
-APP_BASE_URL=https://ideas.yourco.com   # used in links inside emails
+APP_BASE_URL=https://app.yourco.com   # used in links inside e-mails
 SMTP_HOST=smtp.yourprovider.com
 SMTP_PORT=587
 SMTP_USERNAME=...
 SMTP_PASSWORD=...
 MAIL_FROM=Innovastat <research@yourco.com>
+
+BILLING_MODE=stripe              # leave out for manual activation
+STRIPE_SECRET_KEY=sk_live_...
+STRIPE_WEBHOOK_SECRET=whsec_...
 ```
 
-Other settings (see `backend/app/config.py`): `AI_MODEL`, `AI_EFFORT` (default `high`),
-`PUBMED_MAX_RESULTS`, `CTGOV_MAX_RESULTS`, `SCHEDULER_ENABLED`, `SCAN_DAY_OF_MONTH`,
-`SCAN_HOUR_UTC`, `WORKER_ENABLED`, `SESSION_DAYS`, `INVITE_DAYS`, `ALLOW_DOCTOR_SIGNUP`,
-`DATABASE_URL`, `CORS_ORIGINS`.
+Other settings (see `backend/app/config.py`): `TOP_PROPOSALS` (default 4), `WEB_SEARCH_ENABLED`,
+`WEB_SEARCH_MAX_USES`, `AI_MODEL`, `AI_EFFORT`, `PUBMED_MAX_RESULTS`, `CTGOV_MAX_RESULTS`,
+`SCHEDULER_ENABLED`, `SCAN_DAY_OF_MONTH`, `SCAN_HOUR_UTC`, `REPORT_HOUR_UTC`, `WORKER_ENABLED`,
+`ALLOW_CLIENT_SIGNUP`, `SESSION_DAYS`, `INVITE_DAYS`, `DATABASE_URL`, `CORS_ORIGINS`.
 
 After changing a model, create a migration with `cd backend && alembic revision --autogenerate -m "..."`.
 
@@ -134,17 +186,17 @@ After changing a model, create a migration with `cd backend && alembic revision 
 cd backend && python -m pytest
 ```
 
-The 21 tests cover the full four-step workflow, role permissions, edits and regeneration, the doctor
-accept/decline flow, sign-in, invites, sign-up approval, password reset, job retries and crash
-recovery, notifications and emails, the PubMed and ClinicalTrials.gov parsers, and the exact
-request sent to Claude (using a fake HTTP transport, so no API calls).
+The 30 tests cover the monthly run and ranking, the coordinator → supervisor → report → client →
+project path, what clients can and cannot see, declines and change requests, on-request proposals,
+validity checks and concerns, briefing delivery, report scheduling, manual and Stripe billing
+(checkout request, webhook signature and events), sign-in, invites and roles, job retries, and the
+exact requests sent to Claude, including web search (using a fake HTTP transport, so no API calls).
 
 ## Before production
 
-Done: real sign-in, durable background jobs with retries, notifications and email, and database migrations. Still to do:
-
-1. **Verify live mode.** Run one month for one specialty with `AI_MODE=claude` and `LITERATURE_MODE=live`, and have a researcher judge the quality of the output.
-2. **Hosting.** Use Postgres, serve the built front end (`npm run build`) behind HTTPS, and use a production SMTP provider.
-3. **Security hardening.** Add rate limiting on sign-in and sign-up, and consider two-factor authentication for admins.
-4. **Cost controls.** Cap records per run, and consider the Message Batches API (50% cheaper) for the monthly scans, since they are not urgent.
-5. **SaaS layer.** Add subscriptions and billing for individual doctors, tiers by specialty count or proposals per month, and organisation accounts. Pricing decisions are needed first.
+1. **Verify live mode.** Run one month for one specialty with `AI_MODE=claude` and `LITERATURE_MODE=live`, and have a coordinator judge the output. The Claude, PubMed, ClinicalTrials.gov, Stripe and SMTP integrations are tested against fakes only; none has been run against the real service yet.
+2. **Set prices** on the plans, and test a Stripe payment end to end in Stripe's test mode.
+3. **Hosting.** Use Postgres, serve the built front end (`npm run build`) behind HTTPS, and use a production SMTP provider.
+4. **Security hardening.** Add rate limiting on sign-in and sign-up, and consider two-factor authentication for the team.
+5. **Legal.** Terms of service, privacy policy and refund policy for paying clients.
+6. **Cost controls.** Each monthly run makes several Claude calls with web search per specialty. Cap records per run, and consider the Message Batches API (50% cheaper) for the steps that are not urgent.

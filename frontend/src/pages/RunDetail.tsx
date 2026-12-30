@@ -1,91 +1,77 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, Run, STUDY_LABEL, User } from "../api";
-import { Badge, usePoll } from "../components";
+import { api, Item, User } from "../api";
+import { Badge, Err, SourceLink, useLoad, usePoll } from "../components";
+import { IdeaRow } from "./Ideas";
+
+const SOURCE_LABEL: Record<string, string> = { pubmed: "PubMed", clinicaltrials: "ClinicalTrials.gov", prospero: "PROSPERO", web: "Web" };
 
 export default function RunDetail({ me }: { me: User }) {
   const { id } = useParams();
-  const [run, setRun] = useState<Run | null>(null);
-  const [tab, setTab] = useState<"pipeline" | "records">("pipeline");
-  const load = () => api<Run>(`/runs/${id}`).then(setRun);
-  useEffect(() => { load(); }, [id]);
-  const busy = !!run && (!!run.activity || run.status === "running" || !!run.gaps?.some((g) => g.ideas_activity));
-  usePoll(load, busy);
-  if (!run) return null;
-
-  const regenGaps = async () => { await api(`/items/run/${run.id}/regenerate`, { method: "POST" }); load(); };
-
+  const { data: run, reload, error } = useLoad<Item>(() => api(`/runs/${id}`), [id]);
+  const [tab, setTab] = useState("ideas");
+  const [err, setErr] = useState("");
+  usePoll(reload, run?.status === "running" || !!run?.ideas?.some((i: Item) => i.proposal_status === "generating"));
+  if (!run) return <Err>{error}</Err>;
+  const canAct = me.role !== "supervisor";
+  const retry = async () => {
+    setErr("");
+    try { await api(`/runs/${id}/retry`, { method: "POST" }); reload(); } catch (e: any) { setErr(e.message); }
+  };
   return (
     <>
-      <p><Link to="/">← Dashboard</Link></p>
-      <h1>{run.specialty} — {run.period}</h1>
-      <div className="row"><Badge status={run.status} />{run.activity && <span className="activity">{run.activity}…</span>}</div>
-      {run.error && <p className="error">{run.error}</p>}
-      {run.source_errors.length > 0 && <p className="warn">Some sources could not be searched: {run.source_errors.join("; ")}</p>}
-
-      <div className="tabs">
-        <button className={tab === "pipeline" ? "on" : ""} onClick={() => setTab("pipeline")}>Pipeline</button>
-        <button className={tab === "records" ? "on" : ""} onClick={() => setTab("records")}>Records searched ({run.article_count})</button>
+      <p className="small"><Link to="/">← Dashboard</Link></p>
+      <h1>{run.specialty} · {run.period} <Badge status={run.status} /></h1>
+      {run.activity && <p className="activity">{run.activity}…</p>}
+      {run.error && <p className="error">{run.error} {run.status === "failed" && canAct && <button className="link" onClick={retry}>Retry</button>}</p>}
+      <Err>{err}</Err>
+      {run.source_errors?.length > 0 && <p className="warn">Some sources could not be searched: {run.source_errors.join("; ")}</p>}
+      <div className="kpis">
+        <div className="kpi"><b>{run.article_count}</b><span>records found</span></div>
+        {run.briefing_id && <Link className="kpi accent" to={`/briefings/${run.briefing_id}`}><b><Badge status={run.briefing_status} /></b><span>news and guidelines briefing</span></Link>}
+        <div className="kpi"><b>{run.gap_count}</b><span>research gaps</span></div>
+        <div className="kpi"><b>{run.idea_count}</b><span>ideas, {run.proposal_count} with a proposal</span></div>
       </div>
 
-      {tab === "records" ? (
-        <table className="list">
-          <thead><tr><th>Source</th><th>Title</th><th>Journal / registry</th><th>Date</th><th>Type</th></tr></thead>
-          <tbody>
-            {run.articles!.map((a) => (
-              <tr key={a.id}>
-                <td><a href={a.url} target="_blank" rel="noreferrer">{a.source === "pubmed" ? `PMID ${a.external_id}` : a.external_id}</a></td>
-                <td>{a.title}</td><td>{a.journal}</td><td>{a.published}</td><td>{a.publication_types.join(", ")}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : (
-        <>
-          <section className="card">
-            <h2>Step 1 · Literature update</h2>
-            {run.digest ? (
-              <div className="row between">
-                <Link to={`/items/digest/${run.digest.id}`}>{run.digest.title}</Link>
-                <Badge status={run.digest.status} />
-              </div>
-            ) : <p className="muted">Not generated yet.</p>}
-          </section>
-
-          <section className="card">
-            <div className="row between">
-              <h2>Step 2 · Research gaps → Step 3 · Ideas</h2>
-              {run.digest?.status === "approved" && !run.activity && (
-                <button className="secondary" onClick={regenGaps}>Generate more gaps</button>
-              )}
+      <div className="tabs">
+        {[["ideas", "Ranked ideas"], ["gaps", "Research gaps"], ["sources", "Sources"]].map(([k, label]) => (
+          <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{label}</button>
+        ))}
+      </div>
+      {tab === "ideas" && (
+        <div className="card">
+          <p className="muted small">The agent writes a full proposal for the strongest ideas. Ask for any other with “Prepare proposal”.</p>
+          {run.ideas.length === 0 && <p className="muted">{run.status === "running" ? "The agent is still working." : "No ideas."}</p>}
+          {run.ideas.map((i: Item) => <IdeaRow key={i.id} idea={i} canAct={canAct} onChange={reload} />)}
+        </div>
+      )}
+      {tab === "gaps" && (
+        <div className="card">
+          {run.gaps.length === 0 && <p className="muted">No gaps yet.</p>}
+          {run.gaps.map((g: Item) => (
+            <div key={g.id} className="idea">
+              <strong>{g.title}</strong> <span className="tag">{g.gap_type.replaceAll("_", " ")}</span>
+              <p className="pre">{g.description}</p>
+              <p className="muted small"><em>Why it matters:</em> {g.why_it_matters}</p>
+              <div>{g.supporting_sources.map((s: string) => <SourceLink key={s} id={s} sources={run.sources} />)}</div>
+              <p className="small muted">Ideas: {run.ideas.filter((i: Item) => i.gap_id === g.id).map((i: Item) => `#${i.rank}`).join(", ") || "none"}</p>
             </div>
-            {run.digest?.status !== "approved" && <p className="muted">Gaps are identified once the literature update is approved by the admin.</p>}
-            {run.gaps!.map((g) => (
-              <div key={g.id} className="gap">
-                <div className="row between">
-                  <Link to={`/items/gap/${g.id}`}><strong>{g.title}</strong></Link>
-                  <Badge status={g.status} />
-                </div>
-                <div className="muted">{g.gap_type.replaceAll("_", " ")}</div>
-                {g.ideas_activity && <div className="activity">{g.ideas_activity}…</div>}
-                {g.ideas_error && <div className="error">Idea generation failed: {g.ideas_error}</div>}
-                {g.ideas.length > 0 && (
-                  <ul className="ideas">
-                    {g.ideas.map((i: any) => (
-                      <li key={i.id}>
-                        <span className="tag">{STUDY_LABEL[i.study_type]}</span>{" "}
-                        <Link to={`/items/idea/${i.id}`}>{i.title}</Link> <Badge status={i.status} />
-                        {i.assignments.length > 0 && (
-                          <span className="muted"> · sent to {i.assignments.length}, accepted by {i.assignments.filter((a: any) => a.response === "accepted").length}</span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            ))}
-          </section>
-          {me.role === "admin" && <p className="muted">Approved ideas are sent automatically to every active doctor in {run.specialty}.</p>}
+          ))}
+        </div>
+      )}
+      {tab === "sources" && (
+        <>
+          <table className="list">
+            <thead><tr><th>Source</th><th>Title</th><th>Journal / type</th><th>Date</th></tr></thead>
+            <tbody>{run.articles.map((a: Item) => (
+              <tr key={a.id}>
+                <td className="nowrap">{SOURCE_LABEL[a.source] ?? a.source}</td>
+                <td>{a.url ? <a href={a.url} target="_blank" rel="noreferrer">{a.title}</a> : a.title}</td>
+                <td>{a.journal || a.publication_types.join(", ")}</td><td className="nowrap">{a.published}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+          {run.web_notes && <div className="card"><h2>The agent's web research notes</h2><p className="pre small">{run.web_notes}</p></div>}
         </>
       )}
     </>

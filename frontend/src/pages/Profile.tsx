@@ -1,8 +1,9 @@
 import { FormEvent, useState } from "react";
-import { api, User } from "../api";
+import { api, FREQUENCY_LABEL, ROLE_LABEL, User } from "../api";
 
 export default function Profile({ me, onSaved }: { me: User; onSaved: (u: User) => void }) {
-  const [p, setP] = useState({ name: me.name, title: me.title, research_interests: me.research_interests, email_notifications: me.email_notifications });
+  const [p, setP] = useState({ name: me.name, title: me.title, research_interests: me.research_interests, email_notifications: me.email_notifications,
+    report_frequency: me.report_frequency ?? null });
   const [pw, setPw] = useState({ current_password: "", new_password: "" });
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
@@ -26,14 +27,19 @@ export default function Profile({ me, onSaved }: { me: User; onSaved: (u: User) 
       {msg && <p className="note">{msg}</p>}
       {err && <p className="error">{err}</p>}
       <form className="card" onSubmit={save}>
-        <p className="muted">{me.email} · <span className="cap">{me.role}</span>{me.specialty ? ` · ${me.specialty}` : ""}</p>
+        <p className="muted">{me.email} · {ROLE_LABEL[me.role]}{me.specialties?.length ? ` · ${me.specialties.join(", ")}` : ""}</p>
         <label className="field">Name<input required value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} /></label>
         <label className="field">Position<input value={p.title} onChange={(e) => setP({ ...p, title: e.target.value })} /></label>
-        {me.role === "doctor" && (
-          <label className="field">Research interests (the AI uses these to tailor ideas)
-            <textarea rows={2} value={p.research_interests} onChange={(e) => setP({ ...p, research_interests: e.target.value })} /></label>
+        {me.role === "client" ? (
+          <>
+            <label className="field">Research interests (used to choose and tailor proposals for you)
+              <textarea rows={2} value={p.research_interests} onChange={(e) => setP({ ...p, research_interests: e.target.value })} /></label>
+            <label className="field">Proposals report<select value={p.report_frequency ?? "monthly"} onChange={(e) => setP({ ...p, report_frequency: e.target.value })}>
+              {Object.entries(FREQUENCY_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+          </>
+        ) : (
+          <label className="check"><input type="checkbox" checked={p.email_notifications} onChange={(e) => setP({ ...p, email_notifications: e.target.checked })} /> E-mail me when something is waiting for me</label>
         )}
-        <label className="check"><input type="checkbox" checked={p.email_notifications} onChange={(e) => setP({ ...p, email_notifications: e.target.checked })} /> E-mail me about new ideas, proposals and reviews</label>
         <button type="submit">Save profile</button>
       </form>
       <form className="card" onSubmit={changePw}>

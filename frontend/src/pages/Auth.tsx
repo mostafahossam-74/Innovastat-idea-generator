@@ -1,13 +1,14 @@
 import { FormEvent, useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { api, setToken, User } from "../api";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { api, FREQUENCY_LABEL, price, setToken, STUDY_LABEL, User } from "../api";
+import { ProposalBody } from "../components";
 
 type OnSignIn = (u: User) => void;
 
-function Shell({ title, children }: { title: string; children: React.ReactNode }) {
+function Shell({ title, children, wide }: { title: string; children: React.ReactNode; wide?: boolean }) {
   return (
-    <div className="signin">
-      <div className="brand-lg">Innovastat<span>Research Idea Network</span></div>
+    <div className={wide ? "signin wide" : "signin"}>
+      <div className="brand-lg">Innovastat<span>Research Network</span></div>
       <div className="card">
         <h2>{title}</h2>
         {children}
@@ -56,52 +57,115 @@ export function SignIn({ onSignIn }: { onSignIn: OnSignIn }) {
         <button className="link" onClick={() => { setForgot(!forgot); setSent(false); setErr(""); }}>
           {forgot ? "Back to sign in" : "Forgot your password?"}
         </button>
-        <Link to="/signup">Doctor? Join the network</Link>
+        <Link to="/signup">New here? Subscribe</Link>
       </p>
     </Shell>
   );
 }
 
-export function SignUp() {
-  const [specs, setSpecs] = useState<{ id: number; name: string }[]>([]);
-  const [f, setF] = useState({ name: "", email: "", password: "", specialty_id: "", title: "", research_interests: "" });
+export function SignUp({ onSignIn }: { onSignIn: OnSignIn }) {
+  const [opts, setOpts] = useState<any>(null);
+  const [f, setF] = useState({ name: "", email: "", password: "", title: "", research_interests: "", report_frequency: "monthly" });
+  const [specialty, setSpecialty] = useState("");
+  const [plan, setPlan] = useState("");
   const [err, setErr] = useState("");
-  const [done, setDone] = useState(false);
-  useEffect(() => { api("/public/specialties").then(setSpecs); }, []);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api("/public/signup-options").then((o) => { setOpts(o); setPlan(String(o.plans[0]?.id ?? "")); }); }, []);
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    setErr("");
+    setErr(""); setBusy(true);
     try {
-      await api("/auth/signup", { body: { ...f, specialty_id: Number(f.specialty_id) } });
-      setDone(true);
-    } catch (e: any) { setErr(e.message); }
+      const r = await api("/auth/signup", { body: { ...f, specialty_ids: [Number(specialty)], plan_id: plan ? Number(plan) : null } });
+      setToken(r.token);
+      if (r.checkout_url) { window.location.href = r.checkout_url; return; }  // pay by card on Stripe
+      onSignIn(r.user);  // the app then shows the new client their subscription page
+    } catch (e: any) { setErr(e.message); setBusy(false); }
   };
 
-  if (done) {
-    return (
-      <Shell title="Thanks for joining">
-        <p>Your request has been sent to the Innovastat team. You can sign in once an administrator approves your account, and we'll e-mail you when that happens.</p>
-        <Link to="/">Back to sign in</Link>
-      </Shell>
-    );
+  if (!opts) return null;
+  if (!opts.open) {
+    return <Shell title="Registration is by invitation"><p>Please contact Innovastat to open an account.</p><Link to="/">Back to sign in</Link></Shell>;
   }
+  const card = opts.billing_mode === "stripe";
   return (
-    <Shell title="Join the research network">
-      <p className="muted">Each month you'll receive research ideas in your specialty, vetted by our research team. Accept one and we'll prepare a full proposal.</p>
+    <Shell title="Subscribe as a researcher">
+      <p className="muted">Our AI agent and scientific team follow your specialty every month. You receive full research proposals
+        ready to conduct, a news and guidelines briefing, and a live view of your projects' progress.</p>
       <form onSubmit={submit}>
         <label className="field">Full name<input required value={f.name} onChange={set("name")} /></label>
         <label className="field">Email<input type="email" required value={f.email} onChange={set("email")} /></label>
         <label className="field">Password (at least 10 characters)<input type="password" autoComplete="new-password" required minLength={10} value={f.password} onChange={set("password")} /></label>
-        <label className="field">Specialty<select required value={f.specialty_id} onChange={set("specialty_id")}>
-          <option value="">Choose…</option>{specs.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+        <label className="field">Specialty or subspecialty<select required value={specialty} onChange={(e) => setSpecialty(e.target.value)}>
+          <option value="">Choose…</option>
+          {opts.specialties.filter((s: any) => !s.parent_id).map((s: any) => [
+            <option key={s.id} value={s.id}>{s.name} (with all its subspecialties)</option>,
+            ...opts.specialties.filter((c: any) => c.parent_id === s.id).map((c: any) => <option key={c.id} value={c.id}>&nbsp;&nbsp;&nbsp;{c.name} only</option>),
+          ])}</select></label>
         <label className="field">Position (e.g. Consultant cardiologist)<input value={f.title} onChange={set("title")} /></label>
-        <label className="field">Research interests<input value={f.research_interests} onChange={set("research_interests")} placeholder="Helps us tailor ideas to you" /></label>
+        <label className="field">Research interests<input value={f.research_interests} onChange={set("research_interests")} placeholder="Helps us choose proposals for you" /></label>
+        <label className="field">How often do you want your proposals report?<select value={f.report_frequency} onChange={set("report_frequency")}>
+          {Object.entries(FREQUENCY_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+        {opts.plans.length > 0 && (
+          <div className="field">Plan
+            <div className="plans">{opts.plans.map((p: any) => (
+              <label key={p.id} className={`plan ${plan === String(p.id) ? "on" : ""}`}>
+                <input type="radio" name="plan" checked={plan === String(p.id)} onChange={() => setPlan(String(p.id))} />
+                <b>{p.name}</b><span>{price(p)}</span>
+              </label>
+            ))}</div>
+          </div>
+        )}
         {err && <p className="error">{err}</p>}
-        <button className="full" type="submit">Request to join</button>
+        <button className="full" type="submit" disabled={busy}>{card ? "Continue to payment" : "Create my account"}</button>
+        {!card && <p className="small muted">We will contact you to arrange payment; your subscription starts once it is confirmed.</p>}
       </form>
       <p className="small"><Link to="/">Already have an account? Sign in</Link></p>
+    </Shell>
+  );
+}
+
+const ACTIONS: Record<string, { label: string; button: string; done: string }> = {
+  accept: { label: "Accept this proposal", button: "Confirm: I accept", done: "Thank you. We will register the project and you can follow its progress on your Innovastat page." },
+  changes: { label: "Request changes", button: "Send my request", done: "Thank you. Our team will revise the proposal and send you the new version." },
+  decline: { label: "Decline", button: "Confirm: I decline", done: "Thank you for letting us know. We will not pursue this proposal with you." },
+};
+
+/** The page behind the Accept / Request changes / Decline buttons in the report e-mail. No sign-in needed. */
+export function Respond() {
+  const { token } = useParams();
+  const [params] = useSearchParams();
+  const [p, setP] = useState<any>(null);
+  const [action, setAction] = useState(ACTIONS[params.get("a") ?? ""] ? params.get("a")! : "accept");
+  const [comment, setComment] = useState("");
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState("");
+  const [show, setShow] = useState(false);
+  useEffect(() => { api(`/public/respond/${token}`).then(setP).catch((e) => setErr(e.message)); }, [token]);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setErr("");
+    try { await api(`/public/respond/${token}`, { body: { action, comment } }); setDone(ACTIONS[action].done); }
+    catch (e: any) { setErr(e.message); }
+  };
+  if (done) return <Shell title="Your answer is recorded"><p>{done}</p><Link to="/">Go to Innovastat</Link></Shell>;
+  if (!p) return <Shell title="Research proposal">{err ? <p className="error">{err}</p> : <p className="muted">Loading…</p>}<Link to="/">Go to Innovastat</Link></Shell>;
+  return (
+    <Shell title={p.title} wide>
+      <p className="muted">{STUDY_LABEL[p.study_type]} · prepared for {p.client}</p>
+      <button className="link" onClick={() => setShow(!show)}>{show ? "Hide the proposal" : "Read the full proposal"}</button>
+      {show && <ProposalBody content={p.content} />}
+      <form onSubmit={submit} className="respond">
+        <div className="tabs">{Object.entries(ACTIONS).map(([k, a]) => (
+          <button type="button" key={k} className={action === k ? "on" : ""} onClick={() => setAction(k)}>{a.label}</button>
+        ))}</div>
+        <label className="field">{action === "changes" ? "What would you like changed?" : "Comment (optional)"}
+          <textarea rows={3} required={action === "changes"} value={comment} onChange={(e) => setComment(e.target.value)} /></label>
+        {err && <p className="error">{err}</p>}
+        <button className={`full ${action === "accept" ? "approve" : ""}`} type="submit">{ACTIONS[action].button}</button>
+      </form>
     </Shell>
   );
 }

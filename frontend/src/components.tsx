@@ -1,31 +1,29 @@
-import { useEffect, useRef } from "react";
-import { Link } from "react-router-dom";
-import { Item, Pico, STATUS_LABEL, TYPE_LABEL } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { Item, Pico, STAGES, STAGE_LABEL, STATUS_LABEL } from "./api";
 
-export const Badge = ({ status }: { status: string }) => (
-  <span className={`badge s-${status}`}>{STATUS_LABEL[status] ?? status}</span>
+export const Badge = ({ status, labels = STATUS_LABEL }: { status: string; labels?: Record<string, string> }) => (
+  <span className={`badge s-${status}`}>{labels[status] ?? status}</span>
 );
 
-const STAGE: Record<string, number> = { generating: 0, failed: 0, pending_researcher: 1, pending_admin: 2, approved: 3 };
+const STEP: Record<string, number> = {
+  generating: 0, failed: 0, pending_coordinator: 1, pending_supervisor: 2, approved: 3, sent: 3,
+  changes_requested: 3, accepted: 4, declined: 4,
+};
 
-/** AI draft -> researcher review -> admin approval progress. */
-export const Steps = ({ status }: { status: string }) => {
-  const stage = STAGE[status] ?? -1;
+/** Agent draft -> coordinator -> supervisor -> client. */
+export const Steps = ({ status, kind }: { status: string; kind: string }) => {
+  const at = STEP[status] ?? -1;
+  const labels = ["Agent draft", "Coordinator", "Supervisor", kind === "briefing" ? "Sent to clients" : "Client"];
+  const done = kind === "briefing" ? status === "sent" : ["accepted", "declined"].includes(status);
   return (
     <div className="steps">
-      {["AI draft", "Researcher review", "Admin approval"].map((label, i) => (
-        <span key={label} className={`step ${i < stage ? "done" : ""} ${i === stage ? "current" : ""}`}>{label}</span>
+      {labels.map((label, i) => (
+        <span key={label} className={`step ${i < at || done ? "done" : ""} ${i === at && !done ? "current" : ""}`}>{label}</span>
       ))}
       {status === "rejected" && <span className="step rejected">Rejected</span>}
     </div>
   );
 };
-
-export const ItemLink = ({ item }: { item: Item }) => (
-  <Link to={`/items/${item.type}/${item.id}`}>{item.title}</Link>
-);
-
-export const TypeTag = ({ type }: { type: keyof typeof TYPE_LABEL }) => <span className="tag">{TYPE_LABEL[type]}</span>;
 
 export function PicoTable({ pico }: { pico: Pico }) {
   return (
@@ -51,9 +49,103 @@ export function usePoll(fn: () => void, active: boolean, ms = 3000) {
   }, [active, ms]);
 }
 
-export const SourceLink = ({ id }: { id: string }) => {
-  const href = id.startsWith("PMID:") ? `https://pubmed.ncbi.nlm.nih.gov/${id.slice(5)}/`
-    : id.startsWith("NCT") ? `https://clinicaltrials.gov/study/${id}`
-    : id.startsWith("CRD") ? `https://www.crd.york.ac.uk/prospero/display_record.php?RecordID=${id.slice(3)}` : undefined;
-  return href ? <a className="src" href={href} target="_blank" rel="noreferrer">{id}</a> : <span className="src">{id}</span>;
+/** Load something on mount; `reload` fetches it again. */
+export function useLoad<T = any>(fn: () => Promise<T>, deps: unknown[] = []) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState("");
+  const reload = () => fn().then(setData).catch((e) => setError(e.message));
+  useEffect(() => { reload(); }, deps);
+  return { data, error, reload, setError };
+}
+
+export const SourceLink = ({ id, sources = {} }: { id: string; sources?: Record<string, string> }) => {
+  const href = sources[id] || (id.startsWith("http") ? id
+    : id.startsWith("PMID:") ? `https://pubmed.ncbi.nlm.nih.gov/${id.slice(5)}/`
+    : id.startsWith("NCT") ? `https://clinicaltrials.gov/study/${id}` : undefined);
+  let label = id;
+  if (id.startsWith("http")) { try { label = new URL(id).hostname.replace(/^www\./, ""); } catch { /* keep the id */ } }
+  return href ? <a className="src" href={href} target="_blank" rel="noreferrer">{label}</a> : <span className="src">{label}</span>;
 };
+
+const SECTIONS: [string, string][] = [
+  ["background", "Background"], ["rationale_and_gap", "Rationale and research gap"],
+  ["research_question", "Research question"], ["study_design", "Study design"],
+  ["population_and_eligibility", "Population and eligibility"],
+  ["data_sources_or_search_strategy", "Data sources / search strategy"], ["outcomes", "Outcomes"],
+  ["sample_size_or_power", "Sample size / power"], ["statistical_analysis", "Statistical analysis"],
+  ["risk_of_bias_and_quality", "Risk of bias and quality"], ["ethics_and_registration", "Ethics and registration"],
+  ["expected_impact", "Expected impact"],
+];
+export const PROPOSAL_TEXT_SECTIONS = SECTIONS;
+
+export function ProposalBody({ content: c }: { content: Item }) {
+  return (
+    <div className="proposal">
+      {c.objectives?.length > 0 && <><h3>Objectives</h3><ul>{c.objectives.map((o: string, i: number) => <li key={i}>{o}</li>)}</ul></>}
+      {c.pico && <><h3>PICO</h3><PicoTable pico={c.pico} /></>}
+      {SECTIONS.map(([k, label]) => (c[k] ? <div key={k}><h3>{label}</h3><p className="pre">{c[k]}</p></div> : null))}
+      {c.timeline?.length > 0 && (
+        <>
+          <h3>Timeline</h3>
+          <table className="list">
+            <thead><tr><th>Phase</th><th>Months</th><th>Activities</th></tr></thead>
+            <tbody>{c.timeline.map((t: any, i: number) => <tr key={i}><td>{t.phase}</td><td>{t.months}</td><td>{t.activities}</td></tr>)}</tbody>
+          </table>
+        </>
+      )}
+      {c.target_journals?.length > 0 && <><h3>Target journals</h3><p>{c.target_journals.join(" · ")}</p></>}
+      {c.references?.length > 0 && <><h3>References</h3><ol>{c.references.map((r: string, i: number) => <li key={i}>{r}</li>)}</ol></>}
+    </div>
+  );
+}
+
+export const BRIEFING_SECTIONS: [string, string][] = [
+  ["literature", "New studies"], ["guidelines", "Guidelines"], ["news", "News"], ["datasets", "Public datasets"],
+];
+
+export function BriefingBody({ b }: { b: Item }) {
+  return (
+    <>
+      <p className="lead pre">{b.summary}</p>
+      {BRIEFING_SECTIONS.map(([key, label]) => (b.sections?.[key]?.length ? (
+        <div key={key}>
+          <h3>{label}</h3>
+          {b.sections[key].map((it: any, i: number) => (
+            <div key={i} className="update">
+              <strong>{it.title}</strong>
+              <p>{it.summary}</p>
+              <div>{it.source_ids.map((s: string) => <SourceLink key={s} id={s} sources={b.sources} />)}</div>
+            </div>
+          ))}
+        </div>
+      ) : null))}
+    </>
+  );
+}
+
+const SCORE_LABEL: [string, string][] = [["novelty", "Novelty"], ["publishability", "Publishability"], ["strength", "Strength"], ["applicability", "Applicability"]];
+
+/** The four ranking criteria, each out of 10. */
+export const Scores = ({ scores, compact }: { scores: Record<string, number>; compact?: boolean }) => (
+  <div className={compact ? "scores compact" : "scores"}>
+    {SCORE_LABEL.map(([k, label]) => (
+      <div key={k} className="score" title={`${label}: ${scores[k]} / 10`}>
+        {!compact && <span>{label}</span>}
+        <div className="bar"><i style={{ width: `${scores[k] * 10}%` }} /></div>
+        <b>{compact ? `${label[0]}${scores[k]}` : scores[k]}</b>
+      </div>
+    ))}
+  </div>
+);
+
+/** Project progress along the fixed stages. */
+export const StageTrack = ({ stage }: { stage: string }) => {
+  const at = STAGES.indexOf(stage);
+  return (
+    <ol className="track">
+      {STAGES.map((s, i) => <li key={s} className={i < at ? "done" : i === at ? "current" : ""}><span>{STAGE_LABEL[s]}</span></li>)}
+    </ol>
+  );
+};
+
+export const Err = ({ children }: { children?: string }) => (children ? <p className="error">{children}</p> : null);

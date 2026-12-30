@@ -1,30 +1,27 @@
-export type Role = "admin" | "researcher" | "doctor";
-export type Status = "generating" | "failed" | "pending_researcher" | "pending_admin" | "approved" | "rejected";
+export type Role = "admin" | "coordinator" | "supervisor" | "client";
 
+export interface Subscription {
+  status: "incomplete" | "active" | "past_due" | "canceled"; plan_id: number | null; plan: string | null;
+  interval: string | null; current_period_end: string | null; cancel_at_period_end: boolean; by_card: boolean;
+}
 export interface User {
-  id: number; name: string; email: string; role: Role; specialty_id: number | null;
-  specialty: string | null; title: string; research_interests: string; active: boolean;
-  pending_approval: boolean; has_password: boolean; email_notifications: boolean; last_login_at: string | null;
+  id: number; name: string; email: string; role: Role; title: string; research_interests: string; active: boolean;
+  has_password: boolean; email_notifications: boolean; last_login_at: string | null;
+  // clients only
+  specialty_ids?: number[]; specialties?: string[]; report_frequency?: string; next_report_at?: string | null;
+  subscription?: Subscription | null;
 }
 export interface Specialty {
-  id: number; name: string; description: string; search_query: string; active: boolean; doctor_count: number;
+  id: number; name: string; full_name: string; parent_id: number | null; description: string; search_query: string;
+  guideline_sources: string; datasets: string; coordinator_id: number | null; coordinator: string | null;
+  active: boolean; clients: number;
 }
-export interface Review {
-  id: number; reviewer: string; role: Role; decision: string; comment: string;
-  from_status: Status; to_status: Status; created_at: string;
+export interface Plan {
+  id: number; name: string; interval: string; price_cents: number; currency: string; stripe_price_id: string; active: boolean;
 }
 export interface Pico { population: string; intervention_or_exposure: string; comparison: string; outcomes: string }
-export interface Item {
-  type: "digest" | "gap" | "idea" | "proposal"; id: number; status: Status; error: string | null;
-  title: string; specialty: string; created_at: string; reviews?: Review[];
-  [key: string]: any;
-}
-export interface Run {
-  id: number; specialty_id: number; specialty: string; period: string; status: string; activity: string | null;
-  error: string | null; source_errors: string[]; created_at: string; article_count: number;
-  digest_status: Status | null; gap_count: number; idea_count: number; approved_ideas: number;
-  digest?: Item | null; gaps?: Item[]; articles?: any[];
-}
+/** Briefings, proposals, ideas, runs and projects, as the API returns them. */
+export type Item = Record<string, any>;
 
 let token: string | null = localStorage.getItem("token");
 let onUnauthorized: () => void = () => {};
@@ -55,11 +52,26 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
 }
 
 export const STATUS_LABEL: Record<string, string> = {
-  generating: "AI generating", failed: "Generation failed", pending_researcher: "Awaiting researcher",
-  pending_admin: "Awaiting admin", approved: "Approved", rejected: "Rejected",
-  pending: "Awaiting response", accepted: "Accepted", declined: "Declined",
-  delivered: "Proposal delivered", in_preparation: "Proposal in preparation",
-  running: "Running", awaiting_review: "In review", completed: "Completed",
+  generating: "Agent writing", failed: "Generation failed", pending_coordinator: "With coordinator",
+  pending_supervisor: "With supervisor", approved: "Approved, in next report", sent: "Sent to client",
+  accepted: "Accepted by client", declined: "Declined", changes_requested: "Client asked for changes",
+  rejected: "Rejected", running: "Agent working", ready: "Ready", done: "Done",
+  active: "Active", incomplete: "Not started", past_due: "Payment overdue", canceled: "Ended",
 };
-export const TYPE_LABEL = { digest: "Literature update", gap: "Research gap", idea: "Research idea", proposal: "Proposal" };
+/** How a client sees the status of a proposal sent to them. */
+export const CLIENT_STATUS: Record<string, string> = {
+  sent: "Waiting for your answer", accepted: "You accepted", declined: "You declined", changes_requested: "Changes requested",
+};
 export const STUDY_LABEL: Record<string, string> = { original_article: "Original article", meta_analysis: "Meta-analysis" };
+export const FREQUENCY_LABEL: Record<string, string> = { biweekly: "Every 2 weeks", monthly: "Every month", bimonthly: "Every 2 months" };
+export const ROLE_LABEL: Record<string, string> = { admin: "Administrator", coordinator: "Project coordinator", supervisor: "Supervisor", client: "Client" };
+export const STAGE_LABEL: Record<string, string> = {
+  accepted: "Accepted", protocol: "Protocol", ethics_approval: "Ethics approval", data_collection: "Data collection",
+  analysis: "Analysis", manuscript_writing: "Manuscript writing", submitted: "Submitted", under_review: "Under review",
+  published: "Published",
+};
+export const STAGES = Object.keys(STAGE_LABEL);
+
+export const date = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "");
+export const price = (p: { price_cents: number; currency: string; interval: string }) =>
+  p.price_cents > 0 ? `${(p.price_cents / 100).toLocaleString(undefined, { style: "currency", currency: p.currency.toUpperCase() })} / ${p.interval}` : `Billed per ${p.interval}`;

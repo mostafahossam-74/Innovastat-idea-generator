@@ -1,105 +1,86 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
-import { api, Run, Specialty, User } from "../api";
-import { Badge, usePoll } from "../components";
+import { api, Item, Specialty, User } from "../api";
+import { Badge, Err, useLoad, usePoll } from "../components";
 
 export default function Dashboard({ me }: { me: User }) {
-  const [stats, setStats] = useState<any>(null);
-  const [runs, setRuns] = useState<Run[]>([]);
-  const [specs, setSpecs] = useState<Specialty[]>([]);
-  const [form, setForm] = useState({ specialty_id: "", period: "" });
-  const [msg, setMsg] = useState("");
-  const [failedJobs, setFailedJobs] = useState<any[]>([]);
+  const stats = useLoad(() => api("/stats"));
+  const runs = useLoad<Item[]>(() => api("/runs"));
+  const specs = useLoad<Specialty[]>(() => api("/specialties"));
+  const jobs = useLoad<Item[]>(() => (me.role === "admin" ? api("/jobs?status=failed") : Promise.resolve([])));
+  const [specialty, setSpecialty] = useState("");
+  const [period, setPeriod] = useState("");
+  const [err, setErr] = useState("");
+  const reload = () => { stats.reload(); runs.reload(); jobs.reload(); };
+  usePoll(reload, !!runs.data?.some((r) => r.status === "running"));
 
-  const load = () => {
-    api("/stats").then(setStats);
-    api<Run[]>("/runs").then(setRuns);
-    if (me.role === "admin") api("/jobs?status=failed").then(setFailedJobs);
+  const act = async (fn: () => Promise<unknown>) => {
+    setErr("");
+    try { await fn(); reload(); } catch (e: any) { setErr(e.message); }
   };
-  const retry = async (id: number) => { await api(`/jobs/${id}/retry`, { method: "POST" }); load(); };
-  useEffect(() => { load(); api<Specialty[]>("/specialties").then(setSpecs); }, []);
-  usePoll(load, runs.some((r) => r.activity || r.status === "running"));
-
-  const startRun = async () => {
-    setMsg("");
-    try {
-      await api("/runs", { body: { specialty_id: Number(form.specialty_id), period: form.period || null } });
-      load();
-    } catch (e: any) { setMsg(e.message); }
-  };
-  const scanAll = async () => {
-    const r = await api("/runs/scan-all", { method: "POST" });
-    setMsg(r.started ? `Started ${r.started} scan(s) for ${r.period}.` : `Every active specialty already has a run for ${r.period}.`);
-    setTimeout(load, 1000);
-  };
-
-  const myQueue = stats ? Object.values(stats.pending).reduce(
-    (n: number, p: any) => n + (me.role === "admin" ? p.admin : p.researcher), 0) : 0;
-
+  const s = stats.data;
+  const canRun = me.role !== "supervisor";
   return (
     <>
       <h1>Dashboard</h1>
-      {stats && (
+      {s && (
         <div className="kpis">
-          <Link to="/queue" className="kpi accent"><b>{myQueue as number}</b><span>Waiting for your review</span></Link>
-          <div className="kpi"><b>{stats.specialties}</b><span>Active specialties</span></div>
-          <div className="kpi"><b>{stats.doctors}</b><span>Network doctors</span></div>
-          <div className="kpi"><b>{stats.approved_ideas}</b><span>Ideas sent to doctors</span></div>
-          <div className="kpi"><b>{stats.accepted_ideas}</b><span>Ideas accepted</span></div>
-          <div className="kpi"><b>{stats.delivered_proposals}</b><span>Proposals delivered</span></div>
+          <Link className="kpi accent" to="/queue"><b>{me.role === "supervisor" ? s.pending_supervisor : s.pending_coordinator}</b>
+            <span>{me.role === "supervisor" ? "waiting for your decision" : "waiting for a coordinator"}</span></Link>
+          <div className="kpi"><b>{s.pending_supervisor}</b><span>with the supervisor</span></div>
+          <div className="kpi"><b>{(s.proposals.approved ?? 0) + (s.proposals.sent ?? 0)}</b><span>proposals out or in the next report</span></div>
+          <Link className="kpi" to="/clients"><b>{s.active_subscriptions}</b><span>active subscriptions ({s.clients} clients)</span></Link>
+          <Link className="kpi" to="/projects"><b>{s.projects}</b><span>projects ({s.published} published)</span></Link>
+          <Link className="kpi" to="/ideas"><b>{s.ideas}</b><span>ranked ideas</span></Link>
         </div>
       )}
+      <Err>{err}</Err>
 
-      {me.role === "admin" && (
-        <div className="card">
-          <h2>Run the AI agent</h2>
-          <p className="muted">The agent runs automatically on the 1st of each month for the previous month. You can also start a scan manually.</p>
-          <div className="row">
-            <select value={form.specialty_id} onChange={(e) => setForm({ ...form, specialty_id: e.target.value })}>
-              <option value="">Choose specialty…</option>
-              {specs.filter((s) => s.active).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
-            <input type="month" value={form.period} onChange={(e) => setForm({ ...form, period: e.target.value })} title="Defaults to last month" />
-            <button disabled={!form.specialty_id} onClick={startRun}>Scan specialty</button>
-            <button className="secondary" onClick={scanAll}>Scan all specialties</button>
-          </div>
-          {msg && <p className="note">{msg}</p>}
-        </div>
-      )}
-
-      {failedJobs.length > 0 && (
+      {jobs.data && jobs.data.length > 0 && (
         <div className="card warn-card">
-          <h2>Background jobs that failed ({failedJobs.length})</h2>
-          <p className="muted">Each job was tried {failedJobs[0].max_attempts} times. Fix the cause (for example an API key or a source outage), then retry.</p>
-          <table className="list">
-            <thead><tr><th>Job</th><th>Error</th><th>When</th><th /></tr></thead>
-            <tbody>{failedJobs.map((j) => (
-              <tr key={j.id}><td>{j.kind.replaceAll("_", " ")}</td><td className="small">{j.last_error}</td>
-                <td>{new Date(j.finished_at ?? j.created_at).toLocaleString()}</td>
-                <td><button className="secondary" onClick={() => retry(j.id)}>Retry</button></td></tr>
-            ))}</tbody>
-          </table>
+          <h2>Background work that failed</h2>
+          {jobs.data.map((j) => (
+            <div key={j.id} className="row between pending-row">
+              <div><strong>{j.kind.replaceAll("_", " ")}</strong> <span className="muted small">after {j.attempts} attempts</span>
+                <div className="small muted">{j.last_error}</div></div>
+              <button className="secondary" onClick={() => act(() => api(`/jobs/${j.id}/retry`, { method: "POST" }))}>Retry</button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {canRun && (
+        <div className="card">
+          <h2>Run the monthly agent</h2>
+          <p className="muted small">It runs by itself on the 1st of each month for the month before. Use this to run a specialty now.</p>
+          <div className="row">
+            <select value={specialty} onChange={(e) => setSpecialty(e.target.value)}>
+              <option value="">Choose a specialty…</option>
+              {specs.data?.filter((x) => x.active).map((x) => <option key={x.id} value={x.id}>{x.full_name}</option>)}
+            </select>
+            <input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} title="Leave empty for last month" />
+            <button disabled={!specialty} onClick={() => act(() => api("/runs", { body: { specialty_id: Number(specialty), period: period || null } }))}>Start</button>
+            {me.role === "admin" && <button className="secondary" onClick={() => act(() => api("/runs/scan-all", { method: "POST" }))}>Run every specialty for last month</button>}
+          </div>
         </div>
       )}
 
       <h2>Monthly runs</h2>
-      <table className="list">
-        <thead><tr><th>Specialty</th><th>Period</th><th>Status</th><th>Records</th><th>Literature update</th><th>Gaps</th><th>Ideas (approved)</th></tr></thead>
-        <tbody>
-          {runs.map((r) => (
+      {runs.data?.length === 0 && <p className="empty">No runs yet. Start one above.</p>}
+      {runs.data && runs.data.length > 0 && (
+        <table className="list">
+          <thead><tr><th>Specialty</th><th>Month</th><th>Status</th><th>Sources</th><th>Briefing</th><th>Gaps</th><th>Ideas</th><th>Proposals</th></tr></thead>
+          <tbody>{runs.data.map((r) => (
             <tr key={r.id}>
-              <td><Link to={`/runs/${r.id}`}>{r.specialty}</Link></td>
-              <td>{r.period}</td>
+              <td><Link to={`/runs/${r.id}`}>{r.specialty}</Link></td><td>{r.period}</td>
               <td><Badge status={r.status} />{r.activity && <div className="activity">{r.activity}…</div>}</td>
               <td>{r.article_count}</td>
-              <td>{r.digest_status ? <Badge status={r.digest_status} /> : "—"}</td>
-              <td>{r.gap_count}</td>
-              <td>{r.idea_count} ({r.approved_ideas})</td>
+              <td>{r.briefing_id ? <Link to={`/briefings/${r.briefing_id}`}><Badge status={r.briefing_status} /></Link> : "—"}</td>
+              <td>{r.gap_count}</td><td>{r.idea_count}</td><td>{r.proposal_count}</td>
             </tr>
-          ))}
-          {!runs.length && <tr><td colSpan={7} className="muted">No runs yet.</td></tr>}
-        </tbody>
-      </table>
+          ))}</tbody>
+        </table>
+      )}
     </>
   );
 }
