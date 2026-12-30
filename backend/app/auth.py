@@ -46,7 +46,7 @@ def check_password_strength(password: str) -> None:
         raise AuthError(f"Use at least {MIN_PASSWORD_LENGTH} characters.")
 
 
-def _hash_token(token: str) -> str:
+def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
@@ -61,12 +61,12 @@ def issue_token(db: Session, user: User, kind: str) -> str:
                                                       AuthToken.used_at.is_(None))).all():
             old.used_at = utcnow()
     raw = secrets.token_urlsafe(32)
-    db.add(AuthToken(user_id=user.id, kind=kind, token_hash=_hash_token(raw), expires_at=utcnow() + lifetime))
+    db.add(AuthToken(user_id=user.id, kind=kind, token_hash=hash_token(raw), expires_at=utcnow() + lifetime))
     return raw
 
 
 def find_token(db: Session, raw: str, kinds: tuple[str, ...]) -> AuthToken | None:
-    tok = db.scalar(select(AuthToken).where(AuthToken.token_hash == _hash_token(raw), AuthToken.kind.in_(kinds)))
+    tok = db.scalar(select(AuthToken).where(AuthToken.token_hash == hash_token(raw), AuthToken.kind.in_(kinds)))
     if tok is None or tok.used_at is not None or as_utc(tok.expires_at) < utcnow():
         return None
     return tok
@@ -77,8 +77,6 @@ def login(db: Session, email: str, password: str) -> tuple[User, str]:
     # Same message for every failure, so the form doesn't reveal which emails exist.
     if user is None or not user.password_hash or not verify_password(password, user.password_hash):
         raise AuthError("Incorrect email or password.")
-    if user.pending_approval:
-        raise AuthError("Your account is waiting for approval by the Innovastat team.")
     if not user.active:
         raise AuthError("This account is deactivated.")
     user.last_login_at = utcnow()
@@ -112,6 +110,6 @@ def set_password_with_token(db: Session, raw: str, password: str) -> User:
 
 def user_for_session(db: Session, raw: str) -> User | None:
     tok = find_token(db, raw, ("session",))
-    if tok is None or not tok.user.active or tok.user.pending_approval:
+    if tok is None or not tok.user.active:
         return None
     return tok.user

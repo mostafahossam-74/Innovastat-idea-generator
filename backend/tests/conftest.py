@@ -37,8 +37,8 @@ def client():
 def users(client):
     """Every demo account, signed in. Keys are the local part of the email (admin, sara, omar, ...)."""
     out = {}
-    for email in ("admin@innovastat.example", "sara@innovastat.example", "omar@example.org",
-                  "lina@example.org", "youssef@example.org", "mona@example.org"):
+    for email in ("admin@innovastat.example", "sara@innovastat.example", "hany@innovastat.example",
+                  "omar@example.org", "lina@example.org", "youssef@example.org", "mona@example.org"):
         r = client.post("/api/auth/login", json={"email": email, "password": DEMO_PASSWORD})
         assert r.status_code == 200, r.text
         out[email.split("@")[0]] = r.json()["user"] | {"token": r.json()["token"]}
@@ -47,3 +47,31 @@ def users(client):
 
 def as_user(user):
     return {"Authorization": f"Bearer {user['token']}"}
+
+
+def specialty_id(client, users, name="Cardiology"):
+    return next(s["id"] for s in client.get("/api/specialties", headers=as_user(users["admin"])).json() if s["name"] == name)
+
+
+def emails_to(address):
+    """Every e-mail queued for an address, oldest first: (subject, text, html)."""
+    from app.db import SessionLocal
+    from app.models import Job
+    with SessionLocal() as db:
+        return [tuple(j.args[1:]) for j in db.query(Job).filter(Job.kind == "send_email").order_by(Job.id) if j.args[0] == address]
+
+
+def start_run(client, users, name="Cardiology", period="2026-11"):
+    """Run the monthly scan for one specialty and return the full run."""
+    admin = as_user(users["admin"])
+    r = client.post("/api/runs", json={"specialty_id": specialty_id(client, users, name), "period": period}, headers=admin)
+    assert r.status_code == 200, r.text
+    return client.get(f"/api/runs/{r.json()['id']}", headers=admin).json()
+
+
+def approve(client, users, kind, item_id, coordinator="sara"):
+    """Coordinator then supervisor approve a briefing or proposal."""
+    for who in (coordinator, "hany"):
+        r = client.post(f"/api/items/{kind}/{item_id}/review", json={"decision": "approve"}, headers=as_user(users[who]))
+        assert r.status_code == 200, r.text
+    return r.json()

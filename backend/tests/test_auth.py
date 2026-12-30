@@ -18,8 +18,7 @@ def test_login_and_logout(client, users):
 
 def test_invite_flow(client, users):
     admin = as_user(users["admin"])
-    r = client.post("/api/users", json={"name": "Dr New", "email": "New@Example.org", "role": "doctor",
-                                        "specialty_id": users["omar"]["specialty_id"]}, headers=admin)
+    r = client.post("/api/users", json={"name": "New Coordinator", "email": "New@Example.org", "role": "coordinator"}, headers=admin)
     assert r.status_code == 200, r.text
     assert r.json()["email"] == "new@example.org" and not r.json()["has_password"]
     token = re.search(r"token=([^&]+)", r.json()["invite_link"]).group(1)
@@ -32,22 +31,33 @@ def test_invite_flow(client, users):
     assert client.post("/api/auth/login", json={"email": "new@example.org", "password": "a-good-password"}).status_code == 200
 
 
-def test_doctor_signup_needs_approval(client, users):
-    specs = client.get("/api/public/specialties").json()
-    body = {"name": "Dr Self", "email": "self@example.org", "password": "self-signup-pw",
-            "specialty_id": specs[0]["id"], "title": "Resident"}
-    assert client.post("/api/auth/signup", json=body).status_code == 200
-    assert client.post("/api/auth/signup", json=body).status_code == 400  # duplicate email
-    login = client.post("/api/auth/login", json={"email": "self@example.org", "password": "self-signup-pw"})
-    assert login.status_code == 400 and "approval" in login.json()["detail"]
-
+def test_roles_are_enforced_when_managing_people(client, users):
     admin = as_user(users["admin"])
-    notes = client.get("/api/notifications", headers=admin).json()
-    assert any("Dr Self" in n["title"] for n in notes["items"])
-    pending = next(u for u in client.get("/api/users", headers=admin).json() if u["email"] == "self@example.org")
-    assert client.post(f"/api/users/{pending['id']}/approve", headers=as_user(users["sara"])).status_code == 403
-    assert client.post(f"/api/users/{pending['id']}/approve", headers=admin).status_code == 200
-    assert client.post("/api/auth/login", json={"email": "self@example.org", "password": "self-signup-pw"}).status_code == 200
+    new = {"name": "X", "email": "x@example.org", "role": "coordinator"}
+    assert client.post("/api/users", json=new, headers=as_user(users["sara"])).status_code == 403
+    # There is exactly one supervisor.
+    r = client.post("/api/users", json=new | {"role": "supervisor"}, headers=admin)
+    assert r.status_code == 400 and "is the supervisor" in r.json()["detail"]
+    # A client created by an administrator needs a specialty, and cannot be turned into a team member.
+    assert client.post("/api/users", json=new | {"role": "client"}, headers=admin).status_code == 400
+    omar = users["omar"]
+    body = {"name": omar["name"], "email": omar["email"], "role": "coordinator"}
+    assert client.put(f"/api/users/{omar['id']}", json=body, headers=admin).status_code == 400
+    # Clients are listed separately from the team.
+    assert {u["role"] for u in client.get("/api/users", headers=admin).json()} == {"admin", "coordinator", "supervisor"}
+    assert len(client.get("/api/clients", headers=admin).json()) == 4
+
+
+def test_client_signup(client, users):
+    opts = client.get("/api/public/signup-options").json()
+    assert opts["open"] and opts["billing_mode"] == "manual" and len(opts["plans"]) == 2
+    body = {"name": "Dr Self", "email": "self@example.org", "password": "self-signup-pw",
+            "specialty_ids": [opts["specialties"][0]["id"]], "title": "Resident"}
+    assert client.post("/api/auth/signup", json=body | {"specialty_ids": []}).status_code == 400
+    r = client.post("/api/auth/signup", json=body)
+    assert r.status_code == 200 and r.json()["user"]["role"] == "client" and r.json()["token"]
+    assert client.post("/api/auth/signup", json=body).status_code == 400  # duplicate email
+    assert any("Dr Self" in n["title"] for n in client.get("/api/notifications", headers=as_user(users["admin"])).json()["items"])
 
 
 def test_password_reset_and_change(client, users):
@@ -68,7 +78,7 @@ def test_password_reset_and_change(client, users):
 
 def test_admin_cannot_demote_self(client, users):
     a = users["admin"]
-    body = {k: a[k] for k in ("name", "email", "specialty_id", "title", "research_interests")} | {"role": "doctor", "active": True}
+    body = {"name": a["name"], "email": a["email"], "role": "coordinator", "active": True}
     assert client.put(f"/api/users/{a['id']}", json=body, headers=as_user(a)).status_code == 400
 
 

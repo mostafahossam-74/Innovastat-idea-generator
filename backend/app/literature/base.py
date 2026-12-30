@@ -3,7 +3,7 @@ from dataclasses import asdict, dataclass, field
 
 @dataclass
 class Record:
-    source: str  # pubmed | clinicaltrials | prospero
+    source: str  # pubmed | clinicaltrials | prospero | web
     external_id: str
     title: str
     abstract: str = ""
