@@ -50,6 +50,10 @@ def email_user(db: Session, user: User, subject: str, text: str, html: str = "")
 
 
 def send_email(to: str, subject: str, text: str, html: str = "") -> None:
+    _deliver(to, subject, text, html)
+
+
+def _deliver(to: str, subject: str, text: str, html: str = "") -> None:
     s = get_settings()
     if not s.smtp_host:
         log.info("E-mail (SMTP not configured, not sent)\nTo: %s\nSubject: %s\n\n%s", to, subject, text)

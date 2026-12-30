@@ -3,7 +3,8 @@ import tempfile
 
 _db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
 os.environ.update(
-    DATABASE_URL=f"sqlite:///{_db.name}",
+    # Set TEST_DATABASE_URL to run the suite against Postgres instead of a throwaway SQLite file.
+    DATABASE_URL=os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{_db.name}",
     AI_MODE="mock",
     LITERATURE_MODE="mock",
     SCHEDULER_ENABLED="false",
@@ -16,6 +17,7 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
+from app import notifications, ratelimit  # noqa: E402
 from app.db import Base, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.seed import seed  # noqa: E402
@@ -24,11 +26,14 @@ DEMO_PASSWORD = "demo-password-123"
 
 
 @pytest.fixture()
-def client():
+def client(monkeypatch):
     Base.metadata.drop_all(engine)
     with engine.begin() as conn:
         conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
     seed()
+    ratelimit.reset()
+    SENT.clear()
+    monkeypatch.setattr(notifications, "_deliver", lambda to, subject, text, html="": SENT.append((to, subject, text, html)))
     with TestClient(app) as c:
         yield c
 
@@ -53,12 +58,12 @@ def specialty_id(client, users, name="Cardiology"):
     return next(s["id"] for s in client.get("/api/specialties", headers=as_user(users["admin"])).json() if s["name"] == name)
 
 
+SENT = []  # every e-mail "sent" during the current test: (to, subject, text, html)
+
+
 def emails_to(address):
-    """Every e-mail queued for an address, oldest first: (subject, text, html)."""
-    from app.db import SessionLocal
-    from app.models import Job
-    with SessionLocal() as db:
-        return [tuple(j.args[1:]) for j in db.query(Job).filter(Job.kind == "send_email").order_by(Job.id) if j.args[0] == address]
+    """Every e-mail sent to an address, oldest first: (subject, text, html)."""
+    return [m[1:] for m in SENT if m[0] == address]
 
 
 def start_run(client, users, name="Cardiology", period="2026-11"):

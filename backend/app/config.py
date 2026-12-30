@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     worker_poll_seconds: float = 2.0
     jobs_inline: bool = False
 
+    # Limits on sign-in, sign-up, password reset and reply links (see app/ratelimit.py)
+    rate_limit_enabled: bool = True
+    # Folder with the built front end (frontend/dist). When it exists, the API serves the website too.
+    static_dir: str = "../frontend/dist"
+
     # Authentication
     session_days: int = 14
     invite_days: int = 7

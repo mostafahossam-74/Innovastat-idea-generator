@@ -176,7 +176,7 @@ STRIPE_WEBHOOK_SECRET=whsec_...
 Other settings (see `backend/app/config.py`): `TOP_PROPOSALS` (default 4), `WEB_SEARCH_ENABLED`,
 `WEB_SEARCH_MAX_USES`, `AI_MODEL`, `AI_EFFORT`, `PUBMED_MAX_RESULTS`, `CTGOV_MAX_RESULTS`,
 `SCHEDULER_ENABLED`, `SCAN_DAY_OF_MONTH`, `SCAN_HOUR_UTC`, `REPORT_HOUR_UTC`, `WORKER_ENABLED`,
-`ALLOW_CLIENT_SIGNUP`, `SESSION_DAYS`, `INVITE_DAYS`, `DATABASE_URL`, `CORS_ORIGINS`.
+`ALLOW_CLIENT_SIGNUP`, `RATE_LIMIT_ENABLED`, `STATIC_DIR`, `SESSION_DAYS`, `INVITE_DAYS`, `DATABASE_URL`, `CORS_ORIGINS`.
 
 After changing a model, create a migration with `cd backend && alembic revision --autogenerate -m "..."`.
 
@@ -186,17 +186,50 @@ After changing a model, create a migration with `cd backend && alembic revision 
 cd backend && python -m pytest
 ```
 
-The 30 tests cover the monthly run and ranking, the coordinator → supervisor → report → client →
+The 34 tests cover the monthly run and ranking, the coordinator → supervisor → report → client →
 project path, what clients can and cannot see, declines and change requests, on-request proposals,
 validity checks and concerns, briefing delivery, report scheduling, manual and Stripe billing
-(checkout request, webhook signature and events), sign-in, invites and roles, job retries, and the
-exact requests sent to Claude, including web search (using a fake HTTP transport, so no API calls).
+(checkout request, webhook signature and events), sign-in, invites and roles, sign-in limits, job
+retries, and the exact requests sent to Claude, including web search (using a fake HTTP transport,
+so no API calls).
+
+To run the same suite on Postgres, set `TEST_DATABASE_URL=postgresql+psycopg://user:pass@host/dbname`
+(an empty database; the tests drop and recreate its tables). GitHub Actions (`.github/workflows/ci.yml`)
+runs the tests on SQLite and Postgres and builds the front end on every pull request.
+
+## Deploying
+
+One Docker image runs the whole product: the API also serves the built website.
+
+```bash
+cp .env.example .env        # set POSTGRES_PASSWORD, APP_BASE_URL and the keys you have
+docker compose up -d --build
+docker compose exec app python -m app.seed --admin you@yourcompany.com "Your Name"
+```
+
+The site is then on port 8000, with its data in a Postgres volume. The last command prints a link to
+set the first administrator's password. Put an HTTPS reverse proxy (Caddy, nginx, or your host's load
+balancer) in front of port 8000, and set `APP_BASE_URL` and `CORS_ORIGINS` to the public address.
+
+- Database migrations run by themselves at start-up.
+- `GET /api/health` answers `{"ok": true}` when the API and database are up.
+- Run **one** `app` container. The monthly scheduler and the sign-in limits live inside the process;
+  with several copies the monthly run would be attempted by each (only one succeeds per specialty
+  and month, but reports could be checked twice) and the limits would be counted separately.
+
+### Security
+
+- Passwords are hashed with scrypt. Only hashes of session, invite and reply tokens are stored, and the text of an e-mail is removed from the job queue once it is sent.
+- Five wrong passwords lock an account for 15 minutes. Sign-up, password reset and reply links are
+  limited per visitor address (`backend/app/ratelimit.py`).
+- Stripe webhooks are accepted only with a valid signature.
+- Responses carry `X-Content-Type-Options`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
 
 ## Before production
 
 1. **Verify live mode.** Run one month for one specialty with `AI_MODE=claude` and `LITERATURE_MODE=live`, and have a coordinator judge the output. The Claude, PubMed, ClinicalTrials.gov, Stripe and SMTP integrations are tested against fakes only; none has been run against the real service yet.
 2. **Set prices** on the plans, and test a Stripe payment end to end in Stripe's test mode.
-3. **Hosting.** Use Postgres, serve the built front end (`npm run build`) behind HTTPS, and use a production SMTP provider.
-4. **Security hardening.** Add rate limiting on sign-in and sign-up, and consider two-factor authentication for the team.
-5. **Legal.** Terms of service, privacy policy and refund policy for paying clients.
-6. **Cost controls.** Each monthly run makes several Claude calls with web search per specialty. Cap records per run, and consider the Message Batches API (50% cheaper) for the steps that are not urgent.
+3. **Hosting.** Choose a host, point a domain at it with HTTPS, set up a production SMTP provider, and schedule database backups.
+4. **Legal.** Terms of service, privacy policy and refund policy for paying clients.
+5. **Cost controls.** Each monthly run makes several Claude calls with web search per specialty. Cap records per run, and consider the Message Batches API (50% cheaper) for the steps that are not urgent.
+6. **Two-factor sign-in** for the team, if you want it.

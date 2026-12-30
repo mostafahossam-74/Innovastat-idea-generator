@@ -82,6 +82,9 @@ def _execute(job: Job) -> None:
     with SessionLocal() as db:
         j = db.get(Job, job.id)
         j.status, j.finished_at, j.last_error = JobStatus.done, utcnow(), None
+        if j.kind == "send_email":
+            # A sent e-mail's text holds one-time links (invites, resets, proposal replies): don't keep it.
+            j.args = [*j.args[:2], "(sent)"]
         db.commit()
 
 

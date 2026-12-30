@@ -2,14 +2,16 @@ import json
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import auth, billing, handlers, jobs, pipeline  # noqa: F401 - handlers registers job kinds
+from . import auth, billing, handlers, jobs, pipeline, ratelimit  # noqa: F401 - handlers registers job kinds
 from .config import get_settings
 from .db import get_db, migrate
 from .models import (
@@ -48,6 +50,19 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")  # reply links carry a token in the URL
+    if request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
 
 COORDINATORS = (Role.admin, Role.coordinator)
 
@@ -306,9 +321,20 @@ def _specialties(db: Session, ids: list[int]) -> list[Specialty]:
     return specs
 
 
-@app.post("/api/auth/login")
+MINUTE, HOUR = 60, 3600
+
+
+@app.post("/api/auth/login", dependencies=[Depends(ratelimit.limit("login-ip", 30, 5 * MINUTE))])
 def login(body: LoginIn, db: Session = Depends(get_db)):
-    user, token = _wf(auth.login, db, body.email, body.password)
+    # Five wrong passwords for one account lock it for 15 minutes, whatever address they come from.
+    email = body.email.strip().lower()
+    ratelimit.check("login-fail", email, 5, 15 * MINUTE, record=False)
+    try:
+        user, token = auth.login(db, body.email, body.password)
+    except auth.AuthError as e:
+        ratelimit.record("login-fail", email)
+        raise HTTPException(400, str(e))
+    ratelimit.clear("login-fail", email)
     return {"token": token, "user": ser_user(user)}
 
 
@@ -319,7 +345,7 @@ def logout(authorization: str | None = Header(default=None), db: Session = Depen
     return {"ok": True}
 
 
-@app.post("/api/auth/set-password")
+@app.post("/api/auth/set-password", dependencies=[Depends(ratelimit.limit("set-password", 10, 15 * MINUTE))])
 def set_password(body: SetPasswordIn, db: Session = Depends(get_db)):
     """Complete an invite or a password reset, then sign the user in."""
     user = _wf(auth.set_password_with_token, db, body.token, body.password)
@@ -329,7 +355,7 @@ def set_password(body: SetPasswordIn, db: Session = Depends(get_db)):
     return {"token": token, "user": ser_user(user)}
 
 
-@app.post("/api/auth/forgot")
+@app.post("/api/auth/forgot", dependencies=[Depends(ratelimit.limit("forgot", 5, HOUR))])
 def forgot_password(body: ForgotIn, db: Session = Depends(get_db)):
     """E-mail a password-reset link. Always answers the same way, so it doesn't reveal which emails exist."""
     u = db.scalar(select(User).where(User.email == body.email.strip().lower()))
@@ -351,7 +377,7 @@ def signup_options(db: Session = Depends(get_db)):
                        "currency": p.currency} for p in plans]}
 
 
-@app.post("/api/auth/signup")
+@app.post("/api/auth/signup", dependencies=[Depends(ratelimit.limit("signup", 5, HOUR))])
 def signup(body: SignupIn, db: Session = Depends(get_db)):
     """A researcher registers as a client. They are signed in at once; the subscription starts when it is paid."""
     if not get_settings().allow_client_signup:
@@ -1013,7 +1039,7 @@ def my_briefings(db: Session = Depends(get_db), user: User = Depends(client_only
              "sections": b.sections, "sent_at": _iso(b.sent_at), "sources": _sources(b.run)} for b in rows]
 
 
-@app.get("/api/public/respond/{token}")
+@app.get("/api/public/respond/{token}", dependencies=[Depends(ratelimit.limit("respond", 60, 15 * MINUTE))])
 def respond_view(token: str, db: Session = Depends(get_db)):
     """The page behind the buttons in the report e-mail. Opening it changes nothing."""
     p = pipeline.find_proposal_by_token(db, token)
@@ -1022,7 +1048,7 @@ def respond_view(token: str, db: Session = Depends(get_db)):
     return {"title": p.title, "client": p.client.name, "study_type": p.idea.study_type.value, "content": p.content}
 
 
-@app.post("/api/public/respond/{token}")
+@app.post("/api/public/respond/{token}", dependencies=[Depends(ratelimit.limit("respond", 60, 15 * MINUTE))])
 def respond_submit(token: str, body: RespondIn, db: Session = Depends(get_db)):
     p = pipeline.find_proposal_by_token(db, token)
     if p is None:
@@ -1052,3 +1078,20 @@ def stats(db: Session = Depends(get_db), _: User = Depends(staff)):
         "pending_supervisor": by_status.get(Status.pending_supervisor, 0) + count(Briefing, Briefing.status == Status.pending_supervisor),
         "failed_jobs": count(Job, Job.status == JobStatus.failed),
     }
+
+
+# ------------------------------------------------------------------ the website
+
+@app.get("/api/health")
+def health(db: Session = Depends(get_db)):
+    db.execute(select(1))
+    return {"ok": True}
+
+
+# Serve the built front end when it is there, so one process runs the whole product. Registered last,
+# so every /api route above wins. The app uses hash routes (/#/...), so only "/" needs index.html.
+_static = Path(get_settings().static_dir)
+if not _static.is_absolute():
+    _static = Path(__file__).resolve().parent.parent / _static
+if (_static / "index.html").is_file():
+    app.mount("/", StaticFiles(directory=_static, html=True), name="website")
