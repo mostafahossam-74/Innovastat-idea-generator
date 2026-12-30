@@ -52,25 +52,45 @@ class MockAgent:
             for i, (label, kind) in enumerate(kinds)
         ])
 
+    # (study type, design label, data source, what the researcher must provide)
+    DESIGNS = [
+        ("retrospective_cohort", "Retrospective cohort", "client_institution",
+         "Access to your hospital's records for about 300 adult patients over the last 5 years, and ethics approval."),
+        ("meta_analysis", "Systematic review and meta-analysis", "published_literature",
+         "Nothing beyond library access; Innovastat runs the searches."),
+        ("cross_sectional", "Cross-sectional study", "new_data_collection",
+         "About 150 consecutive clinic patients willing to complete a questionnaire."),
+        ("health_economics", "Cost-effectiveness analysis", "mixed",
+         "Local unit costs from your institution; effectiveness data come from published trials."),
+        ("secondary_data_analysis", "Public dataset analysis", "public_dataset",
+         "No patient data needed: the analysis uses a public national survey."),
+        ("case_series", "Case series", "client_institution",
+         "At least 10 patients with the condition treated at your centre, with consent to publish."),
+    ]
+
     def ideas(self, specialty: str, gaps: list[dict], records: list[dict]) -> IdeasOutput:
         ideas = []
         for n, g in enumerate(gaps, 1):
-            for j, (study, design) in enumerate([("original_article", "Retrospective cohort"), ("meta_analysis", "Systematic review and meta-analysis")]):
-                k = (n * 2 + j)
+            for j in range(2):
+                k = n * 2 + j
+                study, design, source, needs = self.DESIGNS[(k - 2) % len(self.DESIGNS)]
                 ideas.append(self._idea(f"{design}: {g['title']}", study, design, n,
                                         Scores(novelty=4 + k % 6, publishability=5 + (k * 3) % 5, strength=4 + (k * 5) % 6,
-                                               applicability=5 + (k * 7) % 5, rationale=NOTE + "Sample scoring rationale.")))
+                                               applicability=5 + (k * 7) % 5, rationale=NOTE + "Sample scoring rationale."),
+                                        source, needs))
         return IdeasOutput(ideas=ideas)
 
     @staticmethod
-    def _idea(title: str, study: str, design: str, gap_number: int, scores: Scores) -> IdeaItem:
+    def _idea(title: str, study: str, design: str, gap_number: int, scores: Scores,
+              source: str = "client_institution", needs: str = "Sample data requirements.") -> IdeaItem:
         return IdeaItem(
             gap_number=gap_number, title=title, study_type=study,
             research_question=NOTE + f"Sample research question for: {title}",
             pico=Pico(population="Adults with the condition", intervention_or_exposure="Exposure of interest",
                       comparison="Standard care", outcomes="Primary clinical outcome at 12 months"),
             design_summary=f"{design}. Sample design summary.", rationale="Sample rationale.",
-            feasibility="Sample feasibility notes.", estimated_duration_months=6 if study == "meta_analysis" else 9,
+            data_source=source, data_requirements=needs,
+            feasibility="Sample feasibility notes.", estimated_duration_months=6 if source == "published_literature" else 9,
             pubmed_query="sample[tiab] AND query[tiab]", scores=scores,
         )
 
@@ -84,6 +104,7 @@ class MockAgent:
             research_question=idea["research_question"], pico=Pico(**idea["pico"]),
             study_design=idea["design_summary"], population_and_eligibility="Sample eligibility criteria.",
             data_sources_or_search_strategy="Sample data sources / search strategy.",
+            required_from_researcher=idea.get("data_requirements") or "Sample requirements.",
             outcomes="Sample outcomes.", sample_size_or_power="Sample size justification.",
             statistical_analysis="Sample analysis plan.", risk_of_bias_and_quality="Sample quality assessment plan.",
             ethics_and_registration="Sample ethics and registration plan.",
@@ -99,9 +120,14 @@ class MockAgent:
 
     def draft_idea(self, specialty: str, text: str) -> IdeaItem:
         title = text.strip().splitlines()[0][:120]
-        study = "meta_analysis" if "meta" in text.lower() or "systematic" in text.lower() else "original_article"
+        low = text.lower()
+        study, source = next(((t, src) for word, t, src in [
+            ("meta", "meta_analysis", "published_literature"), ("systematic", "systematic_review", "published_literature"),
+            ("case report", "case_report", "client_institution"), ("cost", "health_economics", "mixed"),
+            ("cross-sectional", "cross_sectional", "new_data_collection"),
+        ] if word in low), ("retrospective_cohort", "client_institution"))
         return self._idea(title, study, "Team idea", 0,
-                          Scores(novelty=6, publishability=7, strength=6, applicability=8, rationale=NOTE + "Sample scoring."))
+                          Scores(novelty=6, publishability=7, strength=6, applicability=8, rationale=NOTE + "Sample scoring."), source)
 
     def validity_check(self, specialty: str, idea: dict, existing: list[dict]) -> ValidityOutput:
         return ValidityOutput(

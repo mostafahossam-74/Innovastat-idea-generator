@@ -62,7 +62,37 @@ export const STATUS_LABEL: Record<string, string> = {
 export const CLIENT_STATUS: Record<string, string> = {
   sent: "Waiting for your answer", accepted: "You accepted", declined: "You declined", changes_requested: "Changes requested",
 };
-export const STUDY_LABEL: Record<string, string> = { original_article: "Original article", meta_analysis: "Meta-analysis" };
+/** Same keys as backend/app/studies.py. */
+export const STUDY_LABEL: Record<string, string> = {
+  meta_analysis: "Systematic review and meta-analysis",
+  systematic_review: "Systematic review",
+  scoping_review: "Scoping review",
+  narrative_review: "Narrative review",
+  retrospective_cohort: "Retrospective cohort",
+  prospective_cohort: "Prospective cohort",
+  case_control: "Case-control study",
+  cross_sectional: "Cross-sectional study",
+  survey: "Survey study",
+  case_report: "Case report",
+  case_series: "Case series",
+  secondary_data_analysis: "Public dataset or registry analysis",
+  randomized_trial: "Randomized trial",
+  non_randomized_trial: "Non-randomized or pilot trial",
+  diagnostic_accuracy: "Diagnostic accuracy study",
+  prediction_model: "Prediction model study",
+  health_economics: "Health economic evaluation",
+  qualitative: "Qualitative study",
+  mixed_methods: "Mixed-methods study",
+  quality_improvement: "Quality improvement or audit",
+  other: "Other",
+};
+export const DATA_LABEL: Record<string, string> = {
+  published_literature: "Published literature",
+  client_institution: "Existing records at the researcher's institution",
+  new_data_collection: "New data the researcher collects",
+  public_dataset: "Public dataset or registry",
+  mixed: "A mix of sources",
+};
 export const FREQUENCY_LABEL: Record<string, string> = { biweekly: "Every 2 weeks", monthly: "Every month", bimonthly: "Every 2 months" };
 export const ROLE_LABEL: Record<string, string> = { admin: "Administrator", coordinator: "Project coordinator", supervisor: "Supervisor", client: "Client" };
 export const STAGE_LABEL: Record<string, string> = {

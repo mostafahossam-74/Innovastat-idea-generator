@@ -90,8 +90,11 @@ def test_user_list_requires_team(client, users):
 def test_forgot_password_sends_reset_email(client, users):
     from app.db import SessionLocal
     from app.models import Job
+    from tests.conftest import SENT
     assert client.post("/api/auth/forgot", json={"email": "nobody@example.org"}).json() == {"ok": True}
     assert client.post("/api/auth/forgot", json={"email": "Omar@example.org"}).json() == {"ok": True}
+    assert [m[0] for m in SENT] == ["omar@example.org"] and "set-password?token=" in SENT[0][2]
+    # Once sent, the link is not kept in the database.
     with SessionLocal() as db:
-        mails = [j.args for j in db.query(Job).filter(Job.kind == "send_email")]
-    assert [m[0] for m in mails] == ["omar@example.org"] and "set-password?token=" in mails[0][2]
+        job = db.query(Job).filter(Job.kind == "send_email").one()
+    assert job.args == ["omar@example.org", "Reset your Innovastat password", "(sent)"]

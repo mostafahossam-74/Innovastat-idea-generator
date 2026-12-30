@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, date, Item, ROLE_LABEL, STUDY_LABEL, User } from "../api";
+import { api, DATA_LABEL, date, Item, ROLE_LABEL, STUDY_LABEL, User } from "../api";
 import { Badge, BRIEFING_SECTIONS, BriefingBody, Err, PROPOSAL_TEXT_SECTIONS, ProposalBody, Scores, SourceLink, Steps, useLoad, usePoll } from "../components";
 
 const DECISION: Record<string, string> = {
@@ -86,7 +86,11 @@ export default function Review({ kind, me }: { kind: "briefing" | "proposal"; me
           )}
           {editing ? <Editor kind={kind} item={item} onDone={() => { setEditing(false); reload(); }} /> : kind === "briefing" ? <BriefingBody b={item} /> : (
             <>
-              <p className="muted">{STUDY_LABEL[item.study_type]} · {item.specialty} · version {item.version}</p>
+              <p className="muted">{STUDY_LABEL[item.study_type] ?? item.study_type} · {item.specialty} · version {item.version}</p>
+              {item.idea.data_source && (
+                <p className="note small"><strong>Data: {DATA_LABEL[item.idea.data_source]}.</strong> {item.idea.data_requirements}
+                  {item.idea.data_source === "client_institution" && " Check the assigned client can supply this before approving."}</p>
+              )}
               {dc.assessment && (
                 <div className={`dup dup-${dc.assessment.overlap_level}`}>
                   <strong>Check against existing work: {dc.assessment.overlap_level} overlap</strong>

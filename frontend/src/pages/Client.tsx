@@ -22,7 +22,7 @@ export function ClientProposals() {
       {data?.map((p) => (
         <div key={p.id} className="card">
           <div className="row between">
-            <div><strong>{p.title}</strong><div className="small muted">{STUDY_LABEL[p.study_type]} · {p.specialty} · sent {date(p.sent_at)}</div></div>
+            <div><strong>{p.title}</strong><div className="small muted">{(STUDY_LABEL[p.study_type] ?? p.study_type)} · {p.specialty} · sent {date(p.sent_at)}</div></div>
             <Badge status={p.status} labels={CLIENT_STATUS} />
           </div>
           <button className="link" onClick={() => setOpen(open === p.id ? null : p.id)}>{open === p.id ? "Hide" : "Read the proposal"}</button>

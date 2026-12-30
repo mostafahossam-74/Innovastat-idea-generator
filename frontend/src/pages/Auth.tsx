@@ -154,7 +154,7 @@ export function Respond() {
   if (!p) return <Shell title="Research proposal">{err ? <p className="error">{err}</p> : <p className="muted">Loading…</p>}<Link to="/">Go to Innovastat</Link></Shell>;
   return (
     <Shell title={p.title} wide>
-      <p className="muted">{STUDY_LABEL[p.study_type]} · prepared for {p.client}</p>
+      <p className="muted">{(STUDY_LABEL[p.study_type] ?? p.study_type)} · prepared for {p.client}</p>
       <button className="link" onClick={() => setShow(!show)}>{show ? "Hide the proposal" : "Read the full proposal"}</button>
       {show && <ProposalBody content={p.content} />}
       <form onSubmit={submit} className="respond">

@@ -25,6 +25,11 @@ def test_monthly_run_ranks_ideas_and_prepares_top_proposals(client, users):
     assert all(i["overall"] == sum(i["scores"].values()) / 4 for i in ideas)
     # Only the strongest get a proposal automatically.
     assert [bool(i["proposal_id"]) for i in ideas] == [True] * 4 + [False] * 2
+    # Ideas are not limited to one design, and each says where its data comes from.
+    assert len({i["study_type"] for i in ideas}) == 6
+    cohort = next(i for i in ideas if i["study_type"] == "retrospective_cohort")
+    assert cohort["data_source"] == "client_institution" and "hospital's records" in cohort["data_requirements"]
+    assert next(i for i in ideas if i["study_type"] == "meta_analysis")["data_source"] == "published_literature"
     assert all(i["proposal_status"] == "pending_coordinator" for i in _proposals(run))
 
 
@@ -56,6 +61,7 @@ def test_proposal_goes_coordinator_supervisor_report_client_project(client, user
     assert pipeline.send_due_reports() == 1
     subject, text, html = emails_to("omar@example.org")[-1]
     assert "1 research proposal" in subject and "All-cause mortality at 12 months" in text and ">Accept</a>" in html
+    assert "Study type: " in text and "WHAT YOU WOULD NEED TO PROVIDE" in text
     mine = client.get("/api/my/proposals", headers=omar).json()
     assert len(mine) == 1 and mine[0]["status"] == "sent" and "duplicate_check" not in mine[0]
     # A second run of the daily job sends nothing: the next report is a month away.
@@ -98,7 +104,7 @@ def test_clients_cannot_see_internal_work(client, users):
         assert client.get(url, headers=omar).status_code == 403, url
     # A client only ever sees their own projects.
     project = client.post("/api/projects", json={"client_id": users["omar"]["id"], "title": "Registry study",
-                                                 "study_type": "original_article"}, headers=as_user(users["sara"])).json()
+                                                 "study_type": "case_report"}, headers=as_user(users["sara"])).json()
     assert len(client.get("/api/projects", headers=omar).json()) == 1
     assert client.get("/api/projects", headers=lina).json() == []
     assert client.get(f"/api/projects/{project['id']}", headers=lina).status_code == 404
@@ -217,3 +223,19 @@ def test_report_frequency_sets_the_next_report_date(client, users):
         u = db.get(User, users["omar"]["id"])
         days = (as_utc(u.next_report_at) - utcnow()).days
     assert 12 <= days <= 14
+
+
+def test_any_study_type_can_be_registered_and_unknown_ones_are_refused(client, users):
+    sara = as_user(users["sara"])
+    types = client.get("/api/public/study-types").json()
+    assert {"case_report", "health_economics", "cross_sectional", "retrospective_cohort", "narrative_review"} <= set(types["study_types"])
+    assert "client_institution" in types["data_sources"]
+    body = {"client_id": users["omar"]["id"], "title": "Cost-effectiveness of remote monitoring"}
+    assert client.post("/api/projects", json=body | {"study_type": "health_economics"}, headers=sara).json()["study_type"] == "health_economics"
+    assert client.post("/api/projects", json=body | {"study_type": "made_up"}, headers=sara).status_code == 400
+    # The team's own idea keeps the design they describe.
+    client.post("/api/ideas/check", json={"specialty_id": specialty_id(client, users),
+                                          "text": "Case report of fulminant myocarditis after a viral infection"}, headers=sara)
+    idea_id = client.get("/api/tasks", headers=sara).json()[0]["idea_id"]
+    idea = next(i for i in client.get("/api/ideas", headers=sara).json() if i["id"] == idea_id)
+    assert idea["study_type"] == "case_report" and idea["data_source"] == "client_institution"

@@ -7,12 +7,14 @@ from html import escape
 
 from .models import Briefing, Proposal, User
 from .notifications import app_url
+from .studies import STUDY_TYPES
 
 PROPOSAL_SECTIONS = [
     ("background", "Background"), ("rationale_and_gap", "Rationale and research gap"),
     ("objectives", "Objectives"), ("research_question", "Research question"), ("pico", "PICO"),
     ("study_design", "Study design"), ("population_and_eligibility", "Population and eligibility"),
-    ("data_sources_or_search_strategy", "Data sources / search strategy"), ("outcomes", "Outcomes"),
+    ("data_sources_or_search_strategy", "Data sources / search strategy"),
+    ("required_from_researcher", "What you would need to provide"), ("outcomes", "Outcomes"),
     ("sample_size_or_power", "Sample size / power"), ("statistical_analysis", "Statistical analysis"),
     ("risk_of_bias_and_quality", "Risk of bias and quality"), ("ethics_and_registration", "Ethics and registration"),
     ("timeline", "Timeline"), ("expected_impact", "Expected impact"), ("target_journals", "Target journals"),
@@ -38,7 +40,8 @@ def _lines(key: str, value) -> list[str]:
 
 
 def proposal_text(p: Proposal) -> str:
-    out = [p.title, "=" * min(len(p.title), 70), ""]
+    kind = STUDY_TYPES.get(p.idea.study_type, "")
+    out = [p.title, "=" * min(len(p.title), 70), *([f"Study type: {kind}", ""] if kind else [""])]
     for key, label in PROPOSAL_SECTIONS:
         if value := p.content.get(key):
             out += [label.upper(), *_lines(key, value), ""]
@@ -46,7 +49,8 @@ def proposal_text(p: Proposal) -> str:
 
 
 def proposal_html(p: Proposal) -> str:
-    out = [f'<h2 style="margin:28px 0 6px">{escape(p.title)}</h2>']
+    out = [f'<h2 style="margin:28px 0 6px">{escape(p.title)}</h2>'
+           f'<div style="color:#5b6b7b">{escape(STUDY_TYPES.get(p.idea.study_type, ""))}</div>']
     for key, label in PROPOSAL_SECTIONS:
         if value := p.content.get(key):
             body = "<br>".join(escape(line) for line in _lines(key, value))

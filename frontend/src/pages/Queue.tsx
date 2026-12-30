@@ -15,7 +15,7 @@ function Table({ items }: { items: Item[] }) {
       <tbody>{items.map((i) => (
         <tr key={`${i.type}${i.id}`}>
           <td><Link to={`/${i.type}s/${i.id}`}>{i.title}</Link>
-            <div className="small muted">{i.type === "briefing" ? "News and guidelines briefing" : `${STUDY_LABEL[i.study_type]} proposal · v${i.version}${i.rank ? ` · ranked #${i.rank}` : ""}`}</div></td>
+            <div className="small muted">{i.type === "briefing" ? "News and guidelines briefing" : `${(STUDY_LABEL[i.study_type] ?? i.study_type)} proposal · v${i.version}${i.rank ? ` · ranked #${i.rank}` : ""}`}</div></td>
           <td>{i.specialty}</td><td>{i.client ?? (i.type === "proposal" ? <span className="muted">not assigned</span> : "All subscribers")}</td>
           <td><Badge status={i.status} /></td><td>{HINT[i.status] ?? ""}</td>
         </tr>
