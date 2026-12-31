@@ -212,6 +212,13 @@ To run the same suite on Postgres, set `TEST_DATABASE_URL=postgresql+psycopg://u
 (an empty database; the tests drop and recreate its tables). GitHub Actions (`.github/workflows/ci.yml`)
 runs the tests on SQLite and Postgres and builds the front end on every pull request.
 
+## Prototype without a server
+
+`npm run build:demo` (in `frontend/`) builds the public home page and the client area with sample
+data held in the browser (`src/demo.ts`), into `frontend/dist-demo/`. It is a set of static files
+that can be put on any web host to show the site to prospective clients. Nothing is sent or saved,
+and the team's side is not included.
+
 ## Deploying
 
 One Docker image runs the whole product: the API also serves the built website.

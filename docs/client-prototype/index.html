@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Innovastat Research Network preview</title>
+<meta name="claude:search" content="A clickable preview of the Innovastat Research Network for prospective subscribers. Visitors read how the monthly research service works, open a sample proposals report and answer it with Accept, Request changes or Decline, read a sample news and guidelines briefing, and follow sample projects through nine progress stages. A calm journal-style page in cool paper tones with teal ink; all content is marked as illustrative.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: a journal proof. One reading column with a sticky section rail; the ranked-score block is the one loud element. */
+:root {
+  --paper: #f3f5f3; --sheet: #ffffff; --ink: #14231f; --soft: #56655f; --line: #d5dcd8;
+  --teal: #0b6257; --teal-wash: #e2efec; --signal: #b8432c; --amber: #8a5a00; --amber-wash: #f6ecd6;
+  --display: "Newsreader", "Iowan Old Style", Georgia, serif;
+  --body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #0f1716; --sheet: #17211f; --ink: #e7eeeb; --soft: #9fb0aa; --line: #2b3a36;
+    --teal: #5cc7b5; --teal-wash: #16302c; --signal: #f08a70; --amber: #e6b65a; --amber-wash: #33290f;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #0f1716; --sheet: #17211f; --ink: #e7eeeb; --soft: #9fb0aa; --line: #2b3a36;
+  --teal: #5cc7b5; --teal-wash: #16302c; --signal: #f08a70; --amber: #e6b65a; --amber-wash: #33290f;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 400 16px/1.6 var(--body); }
+h1, h2, h3 { font-family: var(--display); font-weight: 500; text-wrap: balance; margin: 0; letter-spacing: -.01em; }
+h1 { font-size: clamp(2.1rem, 5.2vw, 3.5rem); line-height: 1.06; }
+h2 { font-size: clamp(1.5rem, 3vw, 2rem); line-height: 1.15; }
+h3 { font-size: 1.2rem; }
+p { margin: 0; }
+a { color: var(--teal); }
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.mono { font-family: var(--mono); font-size: .78rem; letter-spacing: .02em; }
+.soft { color: var(--soft); }
+
+header.top { position: sticky; top: 0; z-index: 5; background: var(--paper); border-bottom: 1px solid var(--line); }
+.top-in { max-width: 1080px; margin: 0 auto; padding: 10px 20px; display: flex; gap: 14px 22px; align-items: center; flex-wrap: wrap; }
+.brand { font-family: var(--display); font-size: 1.25rem; font-weight: 600; margin-right: auto; }
+.brand small { font-family: var(--mono); font-size: .68rem; font-weight: 400; color: var(--soft); margin-left: 8px; text-transform: uppercase; letter-spacing: .08em; }
+nav { display: flex; gap: 4px; flex-wrap: wrap; }
+nav a { text-decoration: none; color: var(--soft); padding: 6px 11px; border-radius: 99px; font-size: .92rem; font-weight: 500; }
+nav a:hover { color: var(--ink); }
+nav a[aria-current="page"] { background: var(--ink); color: var(--paper); }
+
+main { max-width: 1080px; margin: 0 auto; padding: 0 20px 80px; }
+.view { display: none; }
+.view.on { display: block; }
+.notice { margin: 18px 0 0; padding: 8px 14px; border: 1px dashed var(--line); border-radius: 8px; color: var(--soft); font-size: .85rem; }
+
+/* overview */
+.hero { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 40px; align-items: center; padding: 48px 0 40px; }
+.hero p.lead { font-size: 1.12rem; color: var(--soft); max-width: 34em; margin-top: 18px; }
+.cta { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 26px; }
+.btn { display: inline-block; border: 1px solid var(--ink); background: var(--ink); color: var(--paper); padding: 10px 18px; border-radius: 8px; text-decoration: none; font-weight: 500; cursor: pointer; }
+.btn.ghost { background: transparent; color: var(--ink); border-color: var(--line); }
+.btn.go { background: var(--teal); border-color: var(--teal); color: var(--sheet); }
+.btn.warn { background: transparent; color: var(--signal); border-color: var(--signal); }
+.btn:hover { filter: brightness(1.08); }
+
+.ranked { background: var(--sheet); border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; box-shadow: 0 18px 40px -28px rgba(11, 98, 87, .55); }
+.ranked .head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.rank { font-family: var(--mono); font-size: .8rem; background: var(--ink); color: var(--paper); padding: 2px 8px; border-radius: 5px; }
+.overall { font-family: var(--display); font-size: 2.4rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.overall small { font: 400 .8rem var(--mono); color: var(--soft); }
+.ranked h3 { margin: 10px 0 6px; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 14px; }
+.chip { font-size: .76rem; font-weight: 500; padding: 2px 9px; border-radius: 99px; background: var(--teal-wash); color: var(--teal); }
+.chip.data { background: var(--amber-wash); color: var(--amber); }
+.chip.plain { background: transparent; border: 1px solid var(--line); color: var(--soft); }
+.score { display: grid; grid-template-columns: 118px 1fr 2ch; gap: 10px; align-items: center; font-size: .86rem; color: var(--soft); padding: 3px 0; }
+.score b { color: var(--ink); font: 500 .86rem var(--mono); text-align: right; }
+.bar { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; }
+.bar i { display: block; height: 100%; width: var(--w); background: var(--teal); border-radius: 99px; transform-origin: left; animation: grow .9s cubic-bezier(.2, .7, .2, 1) both; }
+.score:nth-child(2) .bar i { animation-delay: .08s; } .score:nth-child(3) .bar i { animation-delay: .16s; } .score:nth-child(4) .bar i { animation-delay: .24s; }
+@keyframes grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@media (prefers-reduced-motion: reduce) { .bar i { animation: none; } html { scroll-behavior: auto; } }
+
+section.block { padding: 40px 0; border-top: 1px solid var(--line); }
+.block > .intro { max-width: 40em; margin-bottom: 26px; }
+.block > .intro p { color: var(--soft); margin-top: 10px; }
+.steps { counter-reset: s; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--sheet); overflow: hidden; }
+.steps li { list-style: none; counter-increment: s; padding: 20px; border-left: 1px solid var(--line); }
+.steps li:first-child { border-left: 0; }
+.steps li::before { content: "0" counter(s); font: 500 .78rem var(--mono); color: var(--teal); }
+.steps h3 { margin: 6px 0; font-size: 1.1rem; }
+.steps p { font-size: .92rem; color: var(--soft); }
+ul.steps { margin: 0; padding: 0; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.card { background: var(--sheet); border: 1px solid var(--line); border-radius: 14px; padding: 22px; }
+.card h3 { margin-bottom: 8px; }
+.card p { color: var(--soft); font-size: .95rem; }
+.card a.more { display: inline-block; margin-top: 12px; font-weight: 500; }
+.types { display: flex; flex-wrap: wrap; gap: 7px; }
+.types span { border: 1px solid var(--line); background: var(--sheet); padding: 4px 11px; border-radius: 99px; font-size: .86rem; }
+
+.cadence { display: flex; gap: 6px; flex-wrap: wrap; margin: 14px 0; }
+.cadence button { border: 1px solid var(--line); background: var(--sheet); padding: 7px 13px; border-radius: 8px; cursor: pointer; }
+.cadence button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.dates { display: flex; gap: 8px; flex-wrap: wrap; }
+.dates span { font: 500 .8rem var(--mono); padding: 4px 9px; border-radius: 6px; background: var(--teal-wash); color: var(--teal); }
+
+/* report */
+.page-head { padding: 34px 0 20px; max-width: 42em; }
+.page-head p { color: var(--soft); margin-top: 8px; }
+.mail { background: var(--sheet); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.mail-bar { padding: 14px 22px; border-bottom: 1px solid var(--line); display: grid; gap: 2px; font-size: .9rem; }
+.mail-bar b { font-weight: 600; }
+.mail-body { padding: 22px; }
+.proposal { border-top: 1px solid var(--line); padding: 24px 0 6px; margin-top: 22px; }
+.proposal h3 { font-size: 1.45rem; line-height: 1.2; }
+.proposal h4 { font: 600 .74rem var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--teal); margin: 18px 0 4px; }
+.proposal p, .proposal li { max-width: 68ch; }
+.proposal ul { margin: 0; padding-left: 1.1rem; }
+table { border-collapse: collapse; width: 100%; font-size: .92rem; }
+th, td { text-align: left; padding: 7px 10px 7px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 500; color: var(--soft); width: 11rem; }
+.scroll { overflow-x: auto; }
+.need { background: var(--amber-wash); color: var(--ink); border-radius: 10px; padding: 12px 16px; margin-top: 6px; }
+details.full { margin-top: 12px; }
+details.full summary { cursor: pointer; color: var(--teal); font-weight: 500; }
+.answer { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 22px 0 8px; }
+.reply { margin: 14px 0 8px; display: grid; gap: 8px; max-width: 46em; }
+.reply textarea { width: 100%; min-height: 84px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); resize: vertical; }
+.done { padding: 12px 16px; border-radius: 10px; background: var(--teal-wash); color: var(--ink); margin: 16px 0 8px; max-width: 46em; }
+.done.no { background: transparent; border: 1px solid var(--line); }
+.linkish { background: none; border: 0; padding: 0; color: var(--teal); cursor: pointer; text-decoration: underline; }
+
+/* briefing */
+.brief h3 { margin: 26px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.item { padding: 10px 0 10px 16px; border-left: 3px solid var(--teal-wash); margin: 10px 0; max-width: 70ch; }
+.item b { font-weight: 600; }
+.item p { color: var(--soft); font-size: .95rem; }
+.item .mono { color: var(--soft); }
+
+/* projects */
+.project { margin-bottom: 18px; }
+.project .meta { color: var(--soft); font-size: .9rem; }
+.track { list-style: none; display: grid; grid-template-columns: repeat(9, minmax(64px, 1fr)); padding: 0; margin: 22px 0 6px; min-width: 620px; }
+.track li { position: relative; padding-top: 20px; text-align: center; font-size: .72rem; color: var(--soft); line-height: 1.25; }
+.track li::before { content: ""; position: absolute; top: 5px; left: 0; right: 0; height: 3px; background: var(--line); }
+.track li::after { content: ""; position: absolute; top: 0; left: 50%; width: 13px; height: 13px; margin-left: -6.5px; border-radius: 50%; background: var(--sheet); border: 2px solid var(--line); }
+.track li.past::before { background: var(--teal); }
+.track li.past::after { background: var(--teal); border-color: var(--teal); }
+.track li.now::before { background: linear-gradient(to right, var(--teal) 50%, var(--line) 50%); }
+.track li.now::after { border-color: var(--teal); box-shadow: 0 0 0 4px var(--teal-wash); }
+.track li.now { color: var(--ink); font-weight: 600; }
+.log { margin-top: 14px; display: grid; gap: 8px; }
+.log div { display: grid; grid-template-columns: 7.5rem 1fr; gap: 12px; font-size: .92rem; }
+.log time { font: 400 .78rem var(--mono); color: var(--soft); padding-top: 3px; }
+
+/* join */
+form.join { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
+form.join label { display: grid; gap: 5px; font-size: .86rem; color: var(--soft); }
+form.join .wide { grid-column: 1 / -1; }
+form.join input, form.join select { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); }
+.plans { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.plan { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; cursor: pointer; display: grid; gap: 2px; color: var(--ink); }
+.plan:has(input:checked) { border-color: var(--teal); background: var(--teal-wash); }
+.plan input { position: absolute; opacity: 0; }
+.plan small { color: var(--soft); }
+footer { border-top: 1px solid var(--line); padding: 22px 20px 40px; text-align: center; color: var(--soft); font-size: .85rem; }
+
+@media (max-width: 820px) {
+  .hero { grid-template-columns: 1fr; padding-top: 30px; }
+  .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .steps li:nth-child(3) { border-left: 0; }
+  .steps li:nth-child(n+3) { border-top: 1px solid var(--line); }
+  .two, form.join, .plans { grid-template-columns: 1fr; }
+}
+@media (max-width: 460px) {
+  .steps { grid-template-columns: 1fr; }
+  .steps li { border-left: 0; border-top: 1px solid var(--line); }
+  .steps li:first-child { border-top: 0; }
+  .log div { grid-template-columns: 1fr; gap: 0; }
+  th { width: 7.5rem; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <div class="brand">Innovastat<small>Research Network</small></div>
+    <nav aria-label="Sections">
+      <a href="#overview">How it works</a>
+      <a href="#report">Sample report</a>
+      <a href="#briefing">Sample briefing</a>
+      <a href="#projects">Your projects</a>
+      <a href="#join">Subscribe</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <p class="notice">This is a preview of the service. Every proposal, briefing and project shown here is an illustration of the format, not a real finding or a real client.</p>
+
+  <!-- ============================== OVERVIEW -->
+  <div class="view" id="v-overview">
+    <div class="hero">
+      <div>
+        <h1>Your next study, found, ranked and written for you every month.</h1>
+        <p class="lead">We follow your specialty's literature, trials, guidelines and public datasets. You receive full research proposals that fit what you can actually do, a monthly briefing, and a live view of every project you take on with us.</p>
+        <div class="cta">
+          <a class="btn go" href="#report">Open a sample report</a>
+          <a class="btn ghost" href="#join">See how to subscribe</a>
+        </div>
+      </div>
+      <div class="ranked" aria-label="Example of a ranked research idea">
+        <div class="head"><span class="rank">#1 this month</span><span class="overall">8.3<small> / 10</small></span></div>
+        <h3>Outcomes of SGLT2 inhibitors in adults over 80 with preserved ejection fraction</h3>
+        <div class="chips"><span class="chip">Retrospective cohort</span><span class="chip data">Uses your hospital's records</span><span class="chip plain">Example</span></div>
+        <div>
+          <div class="score"><span>Novelty</span><div class="bar"><i style="--w:80%"></i></div><b>8</b></div>
+          <div class="score"><span>Publishability</span><div class="bar"><i style="--w:80%"></i></div><b>8</b></div>
+          <div class="score"><span>Strength</span><div class="bar"><i style="--w:70%"></i></div><b>7</b></div>
+          <div class="score"><span>Applicability</span><div class="bar"><i style="--w:100%"></i></div><b>10</b></div>
+        </div>
+      </div>
+    </div>
+
+    <section class="block">
+      <div class="intro">
+        <h2>From the month's evidence to a proposal in your inbox</h2>
+        <p>An AI research agent does the reading and drafting. Our scientific team checks every proposal twice before you see it.</p>
+      </div>
+      <ul class="steps">
+        <li><h3>We scan your specialty</h3><p>New publications, registered trials, guideline updates, regulatory news and public dataset releases, every month.</p></li>
+        <li><h3>We find the gaps</h3><p>Questions the evidence leaves open, turned into study ideas and scored on novelty, publishability, strength and applicability.</p></li>
+        <li><h3>We write the proposal</h3><p>The strongest ideas become full proposals, checked against existing work, then reviewed by a coordinator and a supervisor.</p></li>
+        <li><h3>You decide</h3><p>Accept, ask for changes or decline, straight from the e-mail. Accepted proposals become projects you can follow.</p></li>
+      </ul>
+    </section>
+
+    <section class="block">
+      <div class="intro">
+        <h2>What you receive</h2>
+      </div>
+      <div class="two">
+        <div class="card">
+          <h3>A proposals report, on your schedule</h3>
+          <p>Complete, approved proposals. Each one is offered to you alone while you decide. Choose how often it arrives:</p>
+          <div class="cadence" role="group" aria-label="Report frequency">
+            <button type="button" data-days="14" aria-pressed="false">Every 2 weeks</button>
+            <button type="button" data-days="30" aria-pressed="true">Every month</button>
+            <button type="button" data-days="60" aria-pressed="false">Every 2 months</button>
+          </div>
+          <div class="dates" id="dates" aria-live="polite"></div>
+          <a class="more" href="#report">See a sample report</a>
+        </div>
+        <div class="card">
+          <h3>A monthly news and guidelines briefing</h3>
+          <p>What changed in your specialty and what it means for practice and research: key studies, guideline updates, regulatory news and new public datasets, with links to every source.</p>
+          <a class="more" href="#briefing">See a sample briefing</a>
+        </div>
+        <div class="card">
+          <h3>A live view of your projects</h3>
+          <p>Every project you accept is tracked from protocol to publication. You see the current stage and the notes our team shares with you.</p>
+          <a class="more" href="#projects">See the project view</a>
+        </div>
+        <div class="card">
+          <h3>Proposals that say what they need from you</h3>
+          <p>Each proposal states plainly what you would have to provide: access to your institution's records, patients to recruit, cost data, or nothing beyond your time.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="intro">
+        <h2>Any kind of study, not one template</h2>
+        <p>The design is chosen to fit the question and your setting.</p>
+      </div>
+      <div class="types">
+        <span>Systematic review and meta-analysis</span><span>Scoping and narrative reviews</span><span>Retrospective cohort</span><span>Prospective cohort</span><span>Case-control</span><span>Cross-sectional</span><span>Survey</span><span>Case report</span><span>Case series</span><span>Public dataset or registry analysis</span><span>Randomized and pilot trials</span><span>Diagnostic accuracy</span><span>Prediction model</span><span>Health economic evaluation</span><span>Qualitative and mixed methods</span><span>Quality improvement</span>
+      </div>
+    </section>
+  </div>
+
+  <!-- ============================== REPORT -->
+  <div class="view" id="v-report">
+    <div class="page-head">
+      <h2>Sample proposals report</h2>
+      <p>This is what arrives in your inbox. Try the three buttons under each proposal: they work the same way in the real e-mail.</p>
+    </div>
+    <div class="mail">
+      <div class="mail-bar">
+        <span><b>Innovastat</b> <span class="soft">to you</span></span>
+        <span>Innovastat: 2 research proposals for you</span>
+      </div>
+      <div class="mail-body">
+        <p>Hello Dr. Example,</p>
+        <p style="margin-top:10px;max-width:68ch">Your report has 2 research proposals prepared for you and approved by our scientific team. Read each one and tell us whether you accept it, decline it, or want changes. Each proposal is offered to you alone while you decide.</p>
+        <div id="proposals"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================== BRIEFING -->
+  <div class="view" id="v-briefing">
+    <div class="page-head">
+      <h2>Sample monthly briefing</h2>
+      <p>One per month for your specialty or subspecialty, reviewed by our team before it is sent. The items below show the layout only.</p>
+    </div>
+    <div class="card brief">
+      <p class="mono soft">CARDIOLOGY · MONTHLY BRIEFING · EXAMPLE</p>
+      <p style="margin-top:10px;max-width:70ch;font-size:1.05rem">A short overview opens each briefing: the month's main themes in your specialty, which results are likely to change practice, and where the evidence is still thin enough to be worth studying.</p>
+      <h3>New studies</h3>
+      <div class="item"><b>Headline of an important trial or cohort</b><p>What was found, in two to four sentences, with effect sizes where the paper reports them, and why it matters to a practising specialist.</p><span class="mono">PubMed link · journal · date</span></div>
+      <div class="item"><b>Headline of a registered trial update</b><p>What changed: a new phase 3 trial registered, a trial completed, or results posted.</p><span class="mono">ClinicalTrials.gov link</span></div>
+      <h3>Guidelines</h3>
+      <div class="item"><b>Title of a new or updated guideline</b><p>Which recommendations changed, how strong the supporting evidence is, and what that leaves open for research.</p><span class="mono">Link to the society's page</span></div>
+      <h3>News</h3>
+      <div class="item"><b>A regulatory decision or safety alert</b><p>Approvals, label changes and alerts that affect your prescribing or your study designs.</p><span class="mono">Link to the regulator's page</span></div>
+      <h3>Public datasets</h3>
+      <div class="item"><b>A new data release you could analyse</b><p>New cycles of national surveys, registry releases and open cohorts, with a note on what questions they could answer.</p><span class="mono">Link to the dataset</span></div>
+    </div>
+  </div>
+
+  <!-- ============================== PROJECTS -->
+  <div class="view" id="v-projects">
+    <div class="page-head">
+      <h2>Your projects</h2>
+      <p>When you accept a proposal, our team registers it here and keeps its progress up to date. This is the view you get when you sign in.</p>
+    </div>
+    <div id="project-list"></div>
+  </div>
+
+  <!-- ============================== JOIN -->
+  <div class="view" id="v-join">
+    <div class="page-head">
+      <h2>Subscribe</h2>
+      <p>You choose a specialty or subspecialty, a plan and how often your report arrives. This form shows the steps; it does not create an account or take payment.</p>
+    </div>
+    <div class="card">
+      <form class="join" id="join-form">
+        <label>Full name<input id="j-name" autocomplete="name" required></label>
+        <label>Email<input id="j-email" type="email" autocomplete="email" required></label>
+        <label>Specialty or subspecialty
+          <select id="j-specialty">
+            <option>Cardiology (with all its subspecialties)</option>
+            <option>&nbsp;&nbsp;&nbsp;Heart failure only</option>
+            <option>Endocrinology (with all its subspecialties)</option>
+            <option>Oncology (with all its subspecialties)</option>
+            <option>Another specialty (tell us which)</option>
+          </select>
+        </label>
+        <label>Position<input id="j-position" placeholder="e.g. Consultant cardiologist"></label>
+        <label class="wide">Research interests<input id="j-interests" placeholder="Helps us choose proposals for you"></label>
+        <label>Proposals report
+          <select id="j-frequency"><option>Every 2 weeks</option><option selected>Every month</option><option>Every 2 months</option></select>
+        </label>
+        <div class="wide">
+          <div class="soft" style="font-size:.86rem;margin-bottom:5px">Plan</div>
+          <div class="plans">
+            <label class="plan"><input type="radio" name="plan" id="j-monthly" checked><b>Monthly</b><small>Billed every month. Cancel any time.</small></label>
+            <label class="plan"><input type="radio" name="plan" id="j-annual"><b>Annual</b><small>Billed once a year, at a lower yearly price.</small></label>
+          </div>
+        </div>
+        <div class="wide"><button class="btn go" type="submit">Continue</button></div>
+      </form>
+      <div class="done" id="join-done" hidden>This is a preview, so nothing was sent and no account was created. To subscribe, or to ask about prices and specialties, contact the Innovastat team.</div>
+    </div>
+  </div>
+</main>
+<footer>Innovastat Research Network · preview with illustrative content</footer>
+
+<script>
+const VIEWS = ["overview", "report", "briefing", "projects", "join"];
+const STAGES = ["Accepted", "Protocol", "Ethics approval", "Data collection", "Analysis", "Manuscript writing", "Submitted", "Under review", "Published"];
+
+const PROPOSALS = [
+  {
+    id: "p1",
+    title: "Outcomes of SGLT2 inhibitors in adults over 80 with heart failure with preserved ejection fraction: a retrospective cohort study",
+    type: "Retrospective cohort", data: "Uses your hospital's records", months: 9,
+    question: "In adults aged 80 and over with heart failure with preserved ejection fraction, is starting an SGLT2 inhibitor associated with fewer heart-failure admissions over 12 months than usual care?",
+    pico: [["Population", "Adults aged 80 or over with heart failure and ejection fraction of 50% or more"], ["Exposure", "SGLT2 inhibitor started during follow-up"], ["Comparison", "Usual care without an SGLT2 inhibitor"], ["Outcomes", "Heart-failure admission at 12 months; death from any cause; kidney function; treatment stopped for side effects"]],
+    need: "Access to your hospital's records for about 300 eligible patients seen over the last five years, and approval from your ethics committee. Innovastat prepares the data sheet, the ethics submission and the analysis.",
+    sections: [
+      ["Why this study", "The large trials enrolled few patients over 80, so the benefit and the risks in this group rest on small subgroups. A cohort from routine care can show what happens in the patients those trials left out."],
+      ["Design", "Single-centre retrospective cohort with propensity-score weighting to balance the two groups on age, kidney function, diabetes and frailty markers."],
+      ["Analysis", "Time-to-event analysis for the primary outcome, with death treated as a competing risk, and sensitivity analyses for patients who stopped treatment early."],
+      ["Check against existing work", "Partial overlap. Published cohorts report on older adults in general; none we found is restricted to patients over 80 with preserved ejection fraction."],
+      ["Timeline", "Months 1 to 2: protocol and ethics. Months 3 to 5: data extraction. Months 6 to 7: analysis. Months 8 to 9: manuscript."],
+      ["Reporting", "Written to the STROBE guideline for cohort studies."],
+    ],
+  },
+  {
+    id: "p2",
+    title: "Remote monitoring after discharge for heart failure: a systematic review and meta-analysis of readmission outcomes",
+    type: "Systematic review and meta-analysis", data: "Published literature only", months: 6,
+    question: "Does structured remote monitoring after a heart-failure admission reduce readmission within 90 days compared with standard follow-up?",
+    pico: [["Population", "Adults discharged after an admission for heart failure"], ["Intervention", "Structured remote monitoring (telephone, app or device based)"], ["Comparison", "Standard outpatient follow-up"], ["Outcomes", "All-cause and heart-failure readmission at 90 days; death; quality of life"]],
+    need: "Nothing beyond your time as lead author: about two hours a week to screen studies and review drafts. Innovastat runs the searches, the data extraction and the statistics.",
+    sections: [
+      ["Why this study", "Trials of remote monitoring disagree, and they differ in what was monitored and how staff responded. Pooling them by type of monitoring can show which approach works."],
+      ["Design", "Systematic review of randomized trials with a random-effects meta-analysis and pre-planned subgroups by monitoring type."],
+      ["Search", "PubMed, Embase, Cochrane CENTRAL and trial registries, with the protocol registered before screening begins."],
+      ["Check against existing work", "Partial overlap. Earlier reviews exist; this one adds the recent trials and separates the monitoring approaches."],
+      ["Timeline", "Month 1: protocol and registration. Months 2 to 3: screening and extraction. Month 4: analysis. Months 5 to 6: manuscript."],
+      ["Reporting", "Written to the PRISMA guideline."],
+    ],
+  },
+];
+
+const PROJECTS = [
+  { title: "Frailty and anticoagulation choices in atrial fibrillation: a cross-sectional study", type: "Cross-sectional study", stage: 3,
+    log: [["Week 14", "Data collection", "148 of 200 questionnaires completed. On track to close next month."], ["Week 9", "Ethics approval", "Approved by your ethics committee."], ["Week 3", "Protocol", "Protocol agreed and sent for approval."], ["Week 1", "Accepted", "Project registered."]] },
+  { title: "Cost-effectiveness of a nurse-led heart failure clinic", type: "Health economic evaluation", stage: 6,
+    log: [["Week 31", "Submitted", "Manuscript submitted to the target journal."], ["Week 26", "Manuscript writing", "Draft shared with you for comments."], ["Week 18", "Analysis", "Model results ready."]] },
+];
+
+let state = { answers: {}, drafting: null, days: 30 };
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function renderProposals() {
+  $("proposals").innerHTML = PROPOSALS.map((p) => {
+    const a = state.answers[p.id];
+    let foot;
+    if (a) {
+      const text = { accept: "You accepted this proposal. We register it as a project and you can follow its progress under Your projects.",
+        changes: "Your request was recorded. Our team revises the proposal, it is reviewed again, and the new version comes in your next report.",
+        decline: "You declined this proposal. We will not pursue it with you." }[a.action];
+      foot = `<div class="done ${a.action === "decline" ? "no" : ""}">${text}${a.comment ? `<br><span class="soft">Your note: ${esc(a.comment)}</span>` : ""}
+        <br><button class="linkish" data-undo="${p.id}">Change my answer</button></div>`;
+    } else if (state.drafting === p.id) {
+      foot = `<div class="reply"><label for="note-${p.id}">What would you like changed?</label>
+        <textarea id="note-${p.id}" placeholder="e.g. Include patients from our second site, and add quality of life as an outcome."></textarea>
+        <div class="answer" style="margin:0"><button class="btn" data-send="${p.id}">Send my request</button><button class="btn ghost" data-cancel="1">Cancel</button></div>
+        <span class="soft" id="err-${p.id}" style="font-size:.86rem"></span></div>`;
+    } else {
+      foot = `<div class="answer"><button class="btn go" data-act="accept" data-id="${p.id}">Accept</button>
+        <button class="btn" data-act="changes" data-id="${p.id}">Request changes</button>
+        <button class="btn ghost" data-act="decline" data-id="${p.id}">Decline</button></div>`;
+    }
+    return `<article class="proposal">
+      <h3>${esc(p.title)}</h3>
+      <div class="chips"><span class="chip">${p.type}</span><span class="chip data">${p.data}</span><span class="chip plain">About ${p.months} months</span></div>
+      <h4>Research question</h4><p>${esc(p.question)}</p>
+      <h4>What you would need to provide</h4><p class="need">${esc(p.need)}</p>
+      <details class="full"><summary>Read the full proposal</summary>
+        <h4>PICO</h4><div class="scroll"><table>${p.pico.map(([k, v]) => `<tr><th>${k}</th><td>${esc(v)}</td></tr>`).join("")}</table></div>
+        ${p.sections.map(([k, v]) => `<h4>${k}</h4><p>${esc(v)}</p>`).join("")}
+      </details>
+      ${foot}
+    </article>`;
+  }).join("");
+}
+
+function renderProjects() {
+  const mine = PROPOSALS.filter((p) => state.answers[p.id]?.action === "accept")
+    .map((p) => ({ title: p.title, type: p.type, stage: 0, log: [["Today", "Accepted", "Project registered after you accepted the proposal."]] }));
+  $("project-list").innerHTML = [...mine, ...PROJECTS].map((p) => `<div class="card project">
+    <h3>${esc(p.title)}</h3>
+    <div class="meta">${p.type} · Example</div>
+    <div class="scroll"><ol class="track">${STAGES.map((s, i) => `<li class="${i < p.stage ? "past" : i === p.stage ? "now" : ""}">${s}</li>`).join("")}</ol></div>
+    <div class="log">${p.log.map(([t, s, n]) => `<div><time>${t}</time><span><b>${s}.</b> ${esc(n)}</span></div>`).join("")}</div>
+  </div>`).join("");
+}
+
+function renderDates() {
+  document.querySelectorAll(".cadence button").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.days) === state.days)));
+  const fmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+  const out = [];
+  for (let i = 1; i <= 4; i++) out.push(`<span>${fmt.format(new Date(Date.now() + i * state.days * 864e5))}</span>`);
+  $("dates").innerHTML = `<span style="background:none;color:var(--soft);padding-left:0">Next reports:</span>` + out.join("");
+}
+
+function route() {
+  const name = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
+  VIEWS.forEach((v) => $("v-" + v).classList.toggle("on", v === name));
+  document.querySelectorAll("nav a").forEach((a) => a.getAttribute("href") === "#" + name ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  if (name === "projects") renderProjects();
+  window.scrollTo(0, 0);
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("button");
+  if (!t) return;
+  if (t.dataset.days) { state.days = Number(t.dataset.days); renderDates(); return; }
+  if (t.dataset.act) {
+    if (t.dataset.act === "changes") state.drafting = t.dataset.id;
+    else state.answers[t.dataset.id] = { action: t.dataset.act };
+  } else if (t.dataset.send) {
+    const note = $("note-" + t.dataset.send).value.trim();
+    if (!note) { $("err-" + t.dataset.send).textContent = "Please describe the changes you would like."; return; }
+    state.answers[t.dataset.send] = { action: "changes", comment: note };
+    state.drafting = null;
+  } else if (t.dataset.cancel) state.drafting = null;
+  else if (t.dataset.undo) delete state.answers[t.dataset.undo];
+  else return;
+  renderProposals();
+});
+
+$("join-form").addEventListener("submit", (e) => { e.preventDefault(); $("join-done").hidden = false; });
+window.addEventListener("hashchange", route);
+
+function start(saved) {
+  if (saved && saved.answers) state = { ...state, ...saved, drafting: null };
+  renderProposals(); renderDates(); route();
+}
+window.claude?.hot?.snapshot(() => state);
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+</script>
+</body>
+</html>

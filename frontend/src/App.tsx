@@ -6,6 +6,8 @@ import { Respond, SetPassword, SignIn, SignUp } from "./pages/Auth";
 import { ClientBriefings, ClientProposals, SubscriptionPage } from "./pages/Client";
 import Clients from "./pages/Clients";
 import Dashboard from "./pages/Dashboard";
+import Home from "./pages/Home";
+import { DEMO } from "./demo";
 import Ideas from "./pages/Ideas";
 import Notifications from "./pages/Notifications";
 import Profile from "./pages/Profile";
@@ -30,16 +32,21 @@ export default function App() {
   useEffect(loadUnread, [me]);
   usePoll(loadUnread, staff, 30000);
 
+  const banner = DEMO ? <div className="demo-bar">Prototype with sample data. Nothing is sent, charged or saved.</div> : null;
   if (loading) return null;
   // Links from e-mails always open their own page, even in a browser where someone is signed in.
   if (location.pathname === "/set-password") return <SetPassword onSignIn={setMe} />;
-  if (location.pathname.startsWith("/respond/")) return <Routes><Route path="/respond/:token" element={<Respond />} /></Routes>;
+  if (location.pathname.startsWith("/respond/")) return <>{banner}<Routes><Route path="/respond/:token" element={<Respond />} /></Routes></>;
   if (!me) {
     return (
-      <Routes>
-        <Route path="/signup" element={<SignUp onSignIn={setMe} />} />
-        <Route path="*" element={<SignIn onSignIn={setMe} />} />
-      </Routes>
+      <>
+        {banner}
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/signup" element={<SignUp onSignIn={setMe} />} />
+          <Route path="*" element={<SignIn onSignIn={setMe} />} />
+        </Routes>
+      </>
     );
   }
 
@@ -50,6 +57,8 @@ export default function App() {
   };
   const refreshMe = () => api<User>("/me").then(setMe);
   return (
+    <>
+    {banner}
     <div className="layout">
       <nav className="nav">
         <div className="brand">Innovastat<span>Research Network</span></div>
@@ -109,5 +118,6 @@ export default function App() {
         </Routes>
       </main>
     </div>
+    </>
   );
 }
