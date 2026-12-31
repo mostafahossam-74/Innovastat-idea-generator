@@ -2,13 +2,14 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, FREQUENCY_LABEL, price, setToken, STUDY_LABEL, User } from "../api";
 import { ProposalBody } from "../components";
+import { DEMO } from "../demo";
 
 type OnSignIn = (u: User) => void;
 
 function Shell({ title, children, wide }: { title: string; children: React.ReactNode; wide?: boolean }) {
   return (
     <div className={wide ? "signin wide" : "signin"}>
-      <div className="brand-lg">Innovastat<span>Research Network</span></div>
+      <Link to="/" className="brand-lg">Innovastat<span>Research Network</span></Link>
       <div className="card">
         <h2>{title}</h2>
         {children}
@@ -41,6 +42,10 @@ export function SignIn({ onSignIn }: { onSignIn: OnSignIn }) {
 
   return (
     <Shell title={forgot ? "Reset your password" : "Sign in"}>
+      {DEMO && !forgot && (
+        <p className="note">Prototype: no password needed.{" "}
+          <button type="button" className="link" onClick={async () => { const r = await api("/auth/login", { body: {} }); setToken(r.token); onSignIn(r.user); }}>Open the sample client account</button></p>
+      )}
       {sent ? (
         <p className="note">If an account exists for {email}, we've e-mailed a link to set a new password.</p>
       ) : (
@@ -86,7 +91,7 @@ export function SignUp({ onSignIn }: { onSignIn: OnSignIn }) {
 
   if (!opts) return null;
   if (!opts.open) {
-    return <Shell title="Registration is by invitation"><p>Please contact Innovastat to open an account.</p><Link to="/">Back to sign in</Link></Shell>;
+    return <Shell title="Registration is by invitation"><p>Please contact Innovastat to open an account.</p><Link to="/signin">Back to sign in</Link></Shell>;
   }
   const card = opts.billing_mode === "stripe";
   return (
@@ -121,7 +126,7 @@ export function SignUp({ onSignIn }: { onSignIn: OnSignIn }) {
         <button className="full" type="submit" disabled={busy}>{card ? "Continue to payment" : "Create my account"}</button>
         {!card && <p className="small muted">We will contact you to arrange payment; your subscription starts once it is confirmed.</p>}
       </form>
-      <p className="small"><Link to="/">Already have an account? Sign in</Link></p>
+      <p className="small"><Link to="/signin">Already have an account? Sign in</Link></p>
     </Shell>
   );
 }

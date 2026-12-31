@@ -23,17 +23,23 @@ export interface Pico { population: string; intervention_or_exposure: string; co
 /** Briefings, proposals, ideas, runs and projects, as the API returns them. */
 export type Item = Record<string, any>;
 
-let token: string | null = localStorage.getItem("token");
+import { DEMO, demoApi } from "./demo";
+
+// Storage can be unavailable (private mode, embedded pages); the session then lasts until the page closes.
+const store = { get: () => { try { return localStorage.getItem("token"); } catch { return null; } },
+  set: (t: string | null) => { try { t === null ? localStorage.removeItem("token") : localStorage.setItem("token", t); } catch { /* keep in memory */ } } };
+let token: string | null = DEMO ? null : store.get();
 let onUnauthorized: () => void = () => {};
 export const setToken = (t: string | null) => {
   token = t;
-  t === null ? localStorage.removeItem("token") : localStorage.setItem("token", t);
+  if (!DEMO) store.set(t);
 };
 export const hasToken = () => token !== null;
 /** Called when the server says the session is no longer valid (expired, signed out, password reset). */
 export const setOnUnauthorized = (fn: () => void) => { onUnauthorized = fn; };
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  if (DEMO) return demoApi(path, opts);
   const res = await fetch(`/api${path}`, {
     method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
