@@ -8,7 +8,7 @@ import httpx2 as httpx
 from app.ai.claude import AIGenerationError, ClaudeAgent
 
 BRIEFING_JSON = {"summary": "Overview", "guidelines": [], "news": [], "datasets": [], "literature": [
-    {"title": "T", "summary": "S", "source_ids": ["PMID:1"]}]}
+    {"title": "T", "summary": "S", "date": "2026 Nov 3", "appraisal": "A", "source_ids": ["PMID:1"]}]}
 
 
 def make_agent(response_body: dict, captured: list) -> ClaudeAgent:

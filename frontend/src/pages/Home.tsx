@@ -5,13 +5,13 @@ import { DEMO } from "../demo";
 
 const STEPS: [string, string][] = [
   ["We scan your specialty", "New publications, registered trials, guideline updates, regulatory news and public dataset releases, every month."],
-  ["We find the gaps", "Questions the evidence leaves open, turned into study ideas and scored on novelty, publishability, strength and applicability."],
-  ["We write the proposal", "The strongest ideas become full proposals, checked against existing work, then reviewed twice by our scientific team."],
+  ["We find the gaps", "New publications raise a question; we check it against all earlier work, so every gap is a gap in the whole literature. Ideas are scored on novelty, publishability, strength and applicability."],
+  ["We write the proposal", "The strongest ideas become full proposals with an evidence report: the current evidence and each main study's findings, strengths and limitations. Our scientific team reviews each one twice."],
   ["You decide", "Accept, ask for changes or decline, straight from the e-mail. Accepted proposals become projects you can follow."],
 ];
 const RECEIVE: [string, string][] = [
   ["A proposals report, on your schedule", "Complete, approved proposals every two weeks, every month or every two months. Each one is offered to you alone while you decide."],
-  ["A monthly news and guidelines briefing", "What changed in your specialty and what it means for practice and research, with a link to every source."],
+  ["A monthly news and guidelines briefing", "Everything that changed in your specialty, each item dated, cited and critically appraised."],
   ["A live view of your projects", "Every project you accept is tracked from protocol to publication, with the notes our team shares with you."],
   ["Proposals that say what they need from you", "Each one states what you would have to provide: your institution's records, patients to recruit, cost data, or only your time."],
 ];

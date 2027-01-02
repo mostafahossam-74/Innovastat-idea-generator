@@ -24,16 +24,65 @@ class WebResearch(BaseModel):
 
 class BriefingItem(BaseModel):
     title: str = Field(description="Short headline")
-    summary: str = Field(description="What happened and why it matters to a practising specialist, 2-4 sentences")
+    date: str = Field(description="Date of the publication or update, copied from the record (as written there); empty if the record has none")
+    summary: str = Field(
+        description="Complete and clear: what was done or changed, the main result with numbers where the record gives "
+                    "them, and what it means for a practising specialist. 3-6 sentences"
+    )
+    appraisal: str = Field(
+        description="Critical appraisal of the evidence behind this item: design and size, main limitations and sources "
+                    "of bias, how far it can be generalised, and how much weight it deserves. For a guideline or news "
+                    "item, how strong the evidence behind it is. 2-4 sentences"
+    )
     source_ids: list[str] = Field(description="Source ids from the supplied records (PMID:..., NCT..., or a URL)")
 
 
 class BriefingOutput(BaseModel):
-    summary: str = Field(description="3-6 sentence overview of the month in this specialty")
+    summary: str = Field(
+        description="Overview of the month in this specialty, 5-10 sentences: the main themes, what is likely to change "
+                    "practice, where results conflict, and where the evidence is still weak. Cite source ids in brackets"
+    )
     literature: list[BriefingItem] = Field(description="Most important new studies and trial updates")
     guidelines: list[BriefingItem] = Field(description="New or updated guidelines and consensus statements")
     news: list[BriefingItem] = Field(description="Regulatory decisions, approvals, safety alerts, other news")
     datasets: list[BriefingItem] = Field(description="New or updated public datasets relevant to research")
+
+
+class KeyStudy(BaseModel):
+    """One of the main studies behind a gap or an idea. Journal and date are added from the record itself."""
+
+    source_id: str = Field(description="Source id of the study, exactly as in the supplied records")
+    design: str = Field(description="Study design and size, e.g. 'Randomized trial, 1,240 patients, 12 months'")
+    summary: str = Field(description="What the study did and what it found, with the main numbers the record gives. 2-4 sentences")
+    strengths: str = Field(description="Main methodological strengths, judged from the record")
+    limitations: str = Field(description="Main limitations, and what the study leaves unanswered for this question")
+
+
+class GapAssessment(BaseModel):
+    """A candidate gap checked against the whole published literature, not only this month's articles."""
+
+    status: Literal["confirmed", "partly_addressed", "already_answered"] = Field(
+        description="confirmed: no study in the literature search answers it. partly_addressed: studies exist but leave a "
+                    "clear, stated part open. already_answered: the question is settled, so this is not a gap"
+    )
+    title: str = Field(description="The gap, restated after the literature check (narrow it if part is already answered)")
+    description: str = Field(description="Exactly what is unknown across the whole literature, stated precisely")
+    current_evidence: str = Field(
+        description="Synthesis of the up-to-date evidence on this question across the supplied records: what is "
+                    "established, what is uncertain, where studies agree and disagree. Cite source ids in brackets"
+    )
+    analysis_method: str = Field(
+        description="How the published studies were analysed: what was searched and when, how many records were "
+                    "reviewed, how they were grouped and appraised"
+    )
+    from_new_publications: str = Field(
+        description="How this month's newly published records pointed to the gap. Cite their source ids"
+    )
+    path_to_gap: str = Field(
+        description="Step by step, how the earlier studies lead to this gap: what each main study settled and what it "
+                    "left open, ending at the question no study has answered"
+    )
+    key_studies: list[KeyStudy] = Field(description="The 3-8 main studies on this question, most important first")
 
 
 class GapItem(BaseModel):
@@ -45,6 +94,10 @@ class GapItem(BaseModel):
     ]
     why_it_matters: str
     supporting_source_ids: list[str] = Field(description="Source ids from the supplied records that reveal the gap")
+    literature_query: str = Field(
+        description="PubMed search string (MeSH and keywords, no date limit) that finds ALL published work on this "
+                    "question, used to check the gap against the whole literature"
+    )
 
 
 class GapsOutput(BaseModel):
@@ -108,8 +161,32 @@ class TimelineStep(BaseModel):
     activities: str
 
 
+class EvidenceReport(BaseModel):
+    """The evidence behind a proposal: what is known, how it was analysed, and how it leads to this study."""
+
+    current_evidence: str = Field(
+        description="Synthesis of the up-to-date evidence on the question: what is established, what is uncertain, "
+                    "where studies agree and disagree. Cite source ids in brackets"
+    )
+    how_studies_were_analysed: str = Field(
+        description="What was searched (sources, search terms, dates), how many records were reviewed, and how the "
+                    "studies were compared and appraised"
+    )
+    how_gap_was_identified: str = Field(
+        description="How the gap was found in the whole literature: which new publications raised the question, and "
+                    "how the search of earlier work showed no study answers it"
+    )
+    path_from_previous_studies: str = Field(
+        description="Step by step, how the earlier studies lead to the gap: what each settled and what it left open"
+    )
+    how_idea_was_derived: str = Field(description="How this study idea follows from the gap, and why this design was chosen")
+    what_this_study_adds: str = Field(description="What the study will add to the literature that no existing study provides")
+    key_studies: list[KeyStudy] = Field(description="The 3-8 main studies used to propose this idea, most important first")
+
+
 class ProposalOutput(BaseModel):
     title: str
+    evidence_report: EvidenceReport
     background: str
     rationale_and_gap: str
     objectives: list[str]

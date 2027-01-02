@@ -17,7 +17,7 @@ Monthly, per specialty / subspecialty, the AI agent produces
 import enum
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, DateTime, Enum, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, Enum, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -288,6 +288,8 @@ class Article(Base):
     published: Mapped[str] = mapped_column(String(40), default="")
     publication_types: Mapped[list] = mapped_column(JSON, default=list)
     url: Mapped[str] = mapped_column(String(600), default="")
+    # False: newly published in the run's month. True: earlier work found when checking a gap against the whole literature.
+    background: Mapped[bool] = mapped_column(Boolean, default=False)
 
     run: Mapped[PipelineRun] = relationship(back_populates="articles")
 
@@ -316,7 +318,7 @@ class Briefing(_Reviewable, Base):
 
 
 class Gap(Base):
-    """A research gap identified by the agent. Internal only."""
+    """A gap in the published literature, raised by a month's new articles and checked against earlier work. Internal only."""
 
     __tablename__ = "gaps"
 
@@ -326,7 +328,11 @@ class Gap(Base):
     description: Mapped[str] = mapped_column(Text)
     gap_type: Mapped[str] = mapped_column(String(60))
     why_it_matters: Mapped[str] = mapped_column(Text, default="")
-    supporting_sources: Mapped[list] = mapped_column(JSON, default=list)
+    supporting_sources: Mapped[list] = mapped_column(JSON, default=list)  # this month's records that raised it
+    literature_query: Mapped[str] = mapped_column(Text, default="")  # the search of all earlier work
+    # The check against the whole literature: status, current_evidence, analysis_method, from_new_publications,
+    # path_to_gap, key_studies, literature_ids, search_errors.
+    report: Mapped[dict] = mapped_column(JSON, default=dict)
 
     run: Mapped[PipelineRun] = relationship(back_populates="gaps")
     ideas: Mapped[list["Idea"]] = relationship(back_populates="gap")

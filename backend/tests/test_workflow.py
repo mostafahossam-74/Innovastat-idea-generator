@@ -19,6 +19,15 @@ def test_monthly_run_ranks_ideas_and_prepares_top_proposals(client, users):
     assert run["status"] == "ready" and run["briefing_status"] == "pending_coordinator"
     assert {a["source"] for a in run["articles"]} == {"pubmed", "clinicaltrials", "web"}
     assert len(run["gaps"]) == 3 and len(run["ideas"]) == 6
+    # Each gap was checked against the whole literature, not only this month's articles.
+    gap = run["gaps"][0]
+    assert gap["literature_query"] and gap["report"]["status"] == "partly_addressed"
+    assert gap["report"]["current_evidence"] and gap["report"]["path_to_gap"] and gap["report"]["from_new_publications"]
+    study = gap["report"]["key_studies"][0]
+    assert study["journal"] == "Sample Journal of Medicine" and study["published"] == "2019 Mar 14"  # taken from the record
+    assert study["summary"] and study["strengths"] and study["limitations"]
+    earlier = [a for a in run["articles"] if a["background"]]
+    assert len(earlier) == 3 and len(run["articles"]) > 3
     ideas = run["ideas"]
     assert [i["rank"] for i in ideas] == [1, 2, 3, 4, 5, 6]
     assert [i["overall"] for i in ideas] == sorted((i["overall"] for i in ideas), reverse=True)
@@ -62,6 +71,11 @@ def test_proposal_goes_coordinator_supervisor_report_client_project(client, user
     subject, text, html = emails_to("omar@example.org")[-1]
     assert "1 research proposal" in subject and "All-cause mortality at 12 months" in text and ">Accept</a>" in html
     assert "Study type: " in text and "WHAT YOU WOULD NEED TO PROVIDE" in text
+    # The client gets the evidence behind the proposal, with each main study's journal, date, strengths and limitations.
+    for part in ("EVIDENCE REPORT", "THE CURRENT EVIDENCE", "HOW THE GAP WAS IDENTIFIED", "WHAT THIS STUDY WILL ADD", "MAIN STUDIES",
+                 "(Sample Journal of Medicine, 2019 Mar 14)", "Strengths: ", "Limitations: "):
+        assert part in text, part
+    assert "Evidence report</h3>" in html
     mine = client.get("/api/my/proposals", headers=omar).json()
     assert len(mine) == 1 and mine[0]["status"] == "sent" and "duplicate_check" not in mine[0]
     # A second run of the daily job sends nothing: the next report is a month away.
@@ -239,3 +253,33 @@ def test_any_study_type_can_be_registered_and_unknown_ones_are_refused(client, u
     idea_id = client.get("/api/tasks", headers=sara).json()[0]["idea_id"]
     idea = next(i for i in client.get("/api/ideas", headers=sara).json() if i["id"] == idea_id)
     assert idea["study_type"] == "case_report" and idea["data_source"] == "client_institution"
+
+
+def test_answered_gaps_are_dropped_and_unknown_studies_are_not_cited(client, users, monkeypatch):
+    from app.ai import mock
+    from app.ai.schemas import KeyStudy
+
+    real = mock.MockAgent.assess_gap
+
+    def assess(self, specialty, period, gap, new_records, literature, query):
+        out = real(self, specialty, period, gap, new_records, literature, query)
+        if gap["title"].startswith("Long-term"):
+            out.status = "already_answered"
+        out.key_studies.append(KeyStudy(source_id="PMID:00000000", design="x", summary="invented", strengths="x", limitations="x"))
+        return out
+
+    monkeypatch.setattr(mock.MockAgent, "assess_gap", assess)
+    run = start_run(client, users)
+    assert [g["title"][:9] for g in run["gaps"]] == ["Under-rep", "Real-worl"]
+    ids = [s["source_id"] for g in run["gaps"] for s in g["report"]["key_studies"]]
+    assert ids and "PMID:00000000" not in ids
+
+
+def test_briefing_items_carry_a_date_and_a_critical_appraisal(client, users):
+    run = start_run(client, users)
+    b = client.get(f"/api/items/briefing/{run['briefing_id']}", headers=as_user(users["sara"])).json()
+    item = b["sections"]["literature"][0]
+    assert item["date"] == "2026 Nov" and item["appraisal"]
+    approve(client, users, "briefing", run["briefing_id"])
+    text = emails_to("omar@example.org")[-1][1]
+    assert "(2026 Nov)" in text and "Appraisal: " in text

@@ -41,6 +41,33 @@ their own projects.
                    (updated by hand; the client sees the stage and any notes shared with them)
 ```
 
+### Gaps are gaps in the whole literature
+
+A month's new publications only raise candidate questions. Before anything becomes a gap, the agent
+searches all earlier work on that question (PubMed with no date limit, reviews first, plus registered
+trials) and checks the candidate against it:
+
+- **confirmed:** no study answers it;
+- **partly addressed:** studies exist but leave a stated part open, and the gap is narrowed to that part;
+- **already answered:** dropped.
+
+Each gap keeps an **evidence report**: a synthesis of the current evidence, how the studies were
+analysed, what this month's publications showed, the step-by-step path from earlier studies to the
+unanswered question, and the main studies, each with its journal, publication date, summary,
+strengths and limitations. The run's Sources tab lists the month's publications and the earlier
+literature separately.
+
+Every proposal opens with the same kind of evidence report, adding how the idea was derived and what
+the study will add. It is reviewed with the proposal and sent to the client in the report e-mail.
+Journal, date and title of each study are copied from the source record, and a study that is not among
+the records the agent was given is removed, so the agent cannot cite a paper it did not read.
+
+### Briefings
+
+Every item in the monthly briefing carries its date, a full summary with the numbers the source gives,
+a critical appraisal of the evidence (design, limitations, how much weight it deserves) and links to
+the sources it rests on.
+
 ### Study types
 
 Ideas are not limited to one design. The agent picks whichever answers the question best
@@ -201,7 +228,7 @@ After changing a model, create a migration with `cd backend && alembic revision 
 cd backend && python -m pytest
 ```
 
-The 35 tests cover the monthly run and ranking, the coordinator → supervisor → report → client →
+The 37 tests cover the monthly run and ranking, the coordinator → supervisor → report → client →
 project path, what clients can and cannot see, declines and change requests, on-request proposals,
 validity checks and concerns, briefing delivery, report scheduling, manual and Stripe billing
 (checkout request, webhook signature and events), sign-in, invites and roles, sign-in limits, job

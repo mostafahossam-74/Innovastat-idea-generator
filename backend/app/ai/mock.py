@@ -1,6 +1,7 @@
 """Deterministic stand-in for the Claude agent, so the whole workflow runs offline (demos and tests)."""
 
 from .schemas import (
+    EvidenceReport, GapAssessment, KeyStudy,
     BriefingItem, BriefingOutput, ConcernOutput, DuplicateAssessment, GapItem, GapsOutput, IdeaItem,
     IdeasOutput, Pico, ProposalOutput, Scores, TimelineStep, ValidityOutput, WebItem, WebResearch,
 )
@@ -27,7 +28,8 @@ class MockAgent:
     def briefing(self, specialty: str, period: str, records: list[dict], feedback: str = "") -> BriefingOutput:
         def pick(source: str, kind: str = "") -> list[BriefingItem]:
             return [
-                BriefingItem(title=r["title"], summary=NOTE + (r.get("abstract") or "Sample summary."),
+                BriefingItem(title=r["title"], date=r.get("published", ""), summary=NOTE + (r.get("abstract") or "Sample summary."),
+                             appraisal="Sample critical appraisal: design, limitations and how much weight it deserves.",
                              source_ids=[r["source_id"]])
                 for r in records
                 if (r["source"] == source if source != "lit" else r["source"] != "web")
@@ -48,9 +50,27 @@ class MockAgent:
             GapItem(title=f"{label} in {specialty.lower()}",
                     description=NOTE + f"Sample gap about {label.lower()}.", gap_type=kind,
                     why_it_matters="Sample explanation of clinical importance.",
-                    supporting_source_ids=ids[i:i + 2] or ids[:1])
+                    supporting_source_ids=ids[i:i + 2] or ids[:1],
+                    literature_query=f"{label.lower()}[tiab] AND {specialty.lower()}[tiab]")
             for i, (label, kind) in enumerate(kinds)
         ])
+
+    @staticmethod
+    def _key_studies(records: list[dict]) -> list[KeyStudy]:
+        return [KeyStudy(source_id=r["source_id"], design=", ".join(r.get("publication_types") or ["Study"]),
+                         summary=NOTE + "Sample summary of what the study did and found.",
+                         strengths="Sample strengths.", limitations="Sample limitations.") for r in records[:4]]
+
+    def assess_gap(self, specialty: str, period: str, gap: dict, new_records: list[dict], literature: list[dict],
+                   query: str) -> GapAssessment:
+        return GapAssessment(
+            status="partly_addressed" if literature else "confirmed", title=gap["title"], description=gap["description"],
+            current_evidence=NOTE + f"Sample synthesis of {len(literature)} earlier studies and {len(new_records)} new ones.",
+            analysis_method=f"Searched all earlier work with: {query}. Reviewed {len(literature)} records.",
+            from_new_publications="Sample account of how this month's publications pointed to the gap.",
+            path_to_gap="Sample step-by-step path from the earlier studies to the unanswered question.",
+            key_studies=self._key_studies(literature + new_records),
+        )
 
     # (study type, design label, data source, what the researcher must provide)
     DESIGNS = [
@@ -98,6 +118,14 @@ class MockAgent:
                  existing: list[dict], feedback: str = "") -> ProposalOutput:
         return ProposalOutput(
             title=idea["title"],
+            evidence_report=EvidenceReport(
+                current_evidence=(gap or {}).get("current_evidence") or NOTE + "Sample synthesis of the current evidence.",
+                how_studies_were_analysed=(gap or {}).get("analysis_method") or "Sample account of the search and appraisal.",
+                how_gap_was_identified="Sample account of how the gap was found in the whole literature.",
+                path_from_previous_studies=(gap or {}).get("path_to_gap") or "Sample path from previous studies.",
+                how_idea_was_derived="Sample account of how the idea follows from the gap.",
+                what_this_study_adds="Sample statement of what the study adds.",
+                key_studies=self._key_studies([r for r in records if r["source"] != "web"] + existing)),
             background=NOTE + f"Sample background in {specialty}." + (f" Revised after feedback: {feedback}" if feedback else ""),
             rationale_and_gap=(gap or {}).get("description", "Sample rationale."),
             objectives=["Primary objective (sample)", "Secondary objective (sample)"],

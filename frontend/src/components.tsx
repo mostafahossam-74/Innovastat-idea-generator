@@ -79,9 +79,46 @@ const SECTIONS: [string, string][] = [
 ];
 export const PROPOSAL_TEXT_SECTIONS = SECTIONS;
 
+const EVIDENCE: [string, string][] = [
+  ["current_evidence", "The current evidence"], ["analysis_method", "How the published studies were analysed"],
+  ["how_studies_were_analysed", "How the published studies were analysed"],
+  ["from_new_publications", "What this month's publications showed"], ["how_gap_was_identified", "How the gap was identified"],
+  ["path_to_gap", "From previous studies to the gap"], ["path_from_previous_studies", "From previous studies to the gap"],
+  ["how_idea_was_derived", "How this idea was derived"], ["what_this_study_adds", "What this study will add"],
+];
+
+/** The evidence behind a gap or a proposal: the synthesis, the reasoning, and each main study appraised. */
+export function EvidenceReport({ report: r }: { report: Item }) {
+  return (
+    <div className="evidence">
+      {EVIDENCE.map(([k, label]) => (r[k] ? <div key={k}><h3>{label}</h3><p className="pre">{r[k]}</p></div> : null))}
+      {r.key_studies?.length > 0 && (
+        <>
+          <h3>Main studies</h3>
+          {r.key_studies.map((s: Item, i: number) => (
+            <div key={i} className="study">
+              <strong>{s.url ? <a href={s.url} target="_blank" rel="noreferrer">{s.title || s.source_id}</a> : (s.title || s.source_id)}</strong>
+              <div className="small muted">{[s.journal, s.published, s.design].filter(Boolean).join(" · ")}</div>
+              <p>{s.summary}</p>
+              <dl><dt>Strengths</dt><dd>{s.strengths}</dd><dt>Limitations</dt><dd>{s.limitations}</dd></dl>
+            </div>
+          ))}
+        </>
+      )}
+      {r.search_errors?.length > 0 && <p className="warn small">The literature search was incomplete: {r.search_errors.join("; ")}</p>}
+    </div>
+  );
+}
+
 export function ProposalBody({ content: c }: { content: Item }) {
   return (
     <div className="proposal">
+      {c.evidence_report && (
+        <details className="evidence-box" open>
+          <summary>Evidence report</summary>
+          <EvidenceReport report={c.evidence_report} />
+        </details>
+      )}
       {c.objectives?.length > 0 && <><h3>Objectives</h3><ul>{c.objectives.map((o: string, i: number) => <li key={i}>{o}</li>)}</ul></>}
       {c.pico && <><h3>PICO</h3><PicoTable pico={c.pico} /></>}
       {SECTIONS.map(([k, label]) => (c[k] ? <div key={k}><h3>{label}</h3><p className="pre">{c[k]}</p></div> : null))}
@@ -113,8 +150,9 @@ export function BriefingBody({ b }: { b: Item }) {
           <h3>{label}</h3>
           {b.sections[key].map((it: any, i: number) => (
             <div key={i} className="update">
-              <strong>{it.title}</strong>
+              <strong>{it.title}</strong>{it.date && <span className="small muted"> · {it.date}</span>}
               <p>{it.summary}</p>
+              {it.appraisal && <p className="appraisal"><em>Appraisal:</em> {it.appraisal}</p>}
               <div>{it.source_ids.map((s: string) => <SourceLink key={s} id={s} sources={b.sources} />)}</div>
             </div>
           ))}

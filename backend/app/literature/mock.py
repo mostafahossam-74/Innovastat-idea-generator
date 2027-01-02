@@ -29,3 +29,17 @@ def duplicates(query: str) -> list[Record]:
                    abstract="Sample review with partial overlap.", journal="Sample Reviews",
                    published="2023", publication_types=["Systematic Review"],
                    url="https://pubmed.ncbi.nlm.nih.gov/90000099/")]
+
+
+def background(query: str) -> list[Record]:
+    """Earlier work on a question, as the whole-literature search would return it."""
+    return [
+        Record("pubmed", f"9000010{i}", f"[Sample] {title}", abstract=f"Sample abstract: {title.lower()}.",
+               journal=journal, published=published, publication_types=[ptype],
+               url=f"https://pubmed.ncbi.nlm.nih.gov/9000010{i}/")
+        for i, (title, journal, published, ptype) in enumerate([
+            ("Landmark randomised trial on the question", "Sample Journal of Medicine", "2019 Mar 14", "Randomized Controlled Trial"),
+            ("Multicentre cohort with five-year follow-up", "Sample Epidemiology", "2021 Sep 02", "Observational Study"),
+            ("Systematic review of earlier trials", "Sample Reviews", "2023 Jun 20", "Systematic Review"),
+        ])
+    ]

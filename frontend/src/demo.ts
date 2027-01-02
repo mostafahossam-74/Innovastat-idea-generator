@@ -29,12 +29,31 @@ const sample = (): User => ({
     cancel_at_period_end: false, by_card: false },
 });
 
+const study = (title: string, journal: string, published: string, design: string) => ({
+  source_id: "", url: "", title, journal, published, design,
+  summary: "Sample summary: what the study did and its main finding, with the key numbers.",
+  strengths: "Sample: randomised design, large sample, complete follow-up.",
+  limitations: "Sample: few patients in the group of interest; short follow-up.",
+});
+const evidence = (topic: string) => ({
+  current_evidence: NOTE + ` A synthesis of what is established and what is uncertain about ${topic}, across all published studies, with each statement cited.`,
+  how_studies_were_analysed: "Which databases were searched, with what terms and dates, how many records were reviewed, and how the studies were compared and appraised.",
+  how_gap_was_identified: "Which of this month's publications raised the question, and how the search of all earlier work showed that no study answers it. The gap is a gap in the whole literature, not only in one month's articles.",
+  path_from_previous_studies: "Step by step: what each main study settled and what it left open, ending at the unanswered question.",
+  how_idea_was_derived: "How this study follows from the gap and why this design was chosen.",
+  what_this_study_adds: "What the study will contribute that no existing study provides.",
+  key_studies: [study("Sample: landmark randomised trial", "Sample Journal of Medicine", "2021 Aug 27", "Randomised trial, 5,988 patients"),
+    study("Sample: multicentre registry cohort", "Sample Heart Journal", "2023 Mar 09", "Cohort, 12,400 patients"),
+    study("Sample: systematic review of earlier trials", "Sample Reviews", "2024 Nov 18", "Systematic review, 11 trials")],
+});
+
 const proposals: Item[] = [
   {
     id: 1, status: "sent", study_type: "retrospective_cohort", data_source: "client_institution", specialty: "Cardiology",
     sent_at: ago(2), client_comment: "", project_id: null, token: "sample-1",
     title: "Outcomes of SGLT2 inhibitors in adults over 80 with heart failure with preserved ejection fraction: a retrospective cohort study",
     content: {
+      evidence_report: evidence("SGLT2 inhibitors in patients over 80"),
       objectives: ["Compare heart-failure admissions at 12 months between patients over 80 who started an SGLT2 inhibitor and those who did not.",
         "Describe kidney function, treatment discontinuation and death from any cause in both groups."],
       pico: { population: "Adults aged 80 or over with heart failure and ejection fraction of 50% or more",
@@ -65,6 +84,7 @@ const proposals: Item[] = [
     sent_at: ago(2), client_comment: "", project_id: null, token: "sample-2",
     title: "Remote monitoring after discharge for heart failure: a systematic review and meta-analysis of readmission outcomes",
     content: {
+      evidence_report: evidence("remote monitoring after a heart-failure admission"),
       objectives: ["Estimate the effect of structured remote monitoring on readmission within 90 days.", "Compare telephone, app and device-based monitoring."],
       pico: { population: "Adults discharged after an admission for heart failure", intervention_or_exposure: "Structured remote monitoring",
         comparison: "Standard outpatient follow-up", outcomes: "All-cause and heart-failure readmission at 90 days; death; quality of life" },
@@ -106,7 +126,8 @@ const projects: Item[] = [
     updates: [upd(5, "analysis", 90, "Model results ready."), upd(6, "manuscript_writing", 40, "Draft shared with you for comments."), upd(7, "submitted", 9, "Manuscript submitted to the target journal.")] },
 ];
 
-const item = (title: string, summary: string) => ({ title, summary, source_ids: [] as string[] });
+const item = (title: string, summary: string) => ({ title, summary, source_ids: [] as string[], date: ago(20).slice(0, 10),
+  appraisal: "A critical appraisal of the evidence: design, size, limitations, and how much weight it deserves." });
 const briefings: Item[] = [{
   id: 1, title: "Cardiology, sample briefing", sent_at: ago(12), sources: {},
   summary: NOTE + " Each briefing opens with a short overview: the month's main themes in your specialty, which results are likely to change practice, and where the evidence is still thin enough to be worth studying.",

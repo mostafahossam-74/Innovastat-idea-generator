@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from ..config import get_settings
 from . import prompts
 from .schemas import (
-    BriefingOutput, ConcernOutput, GapsOutput, IdeaItem, IdeasOutput, ProposalOutput, ValidityOutput,
+    BriefingOutput, ConcernOutput, GapAssessment, GapsOutput, IdeaItem, IdeasOutput, ProposalOutput, ValidityOutput,
     WebItem, WebResearch,
 )
 
@@ -37,7 +37,7 @@ class ClaudeAgent:
         try:
             response = method(
                 model=self.settings.ai_model,
-                max_tokens=16000,
+                max_tokens=20000,
                 system=prompts.SYSTEM,
                 output_config={"effort": self.settings.ai_effort},
                 **FALLBACK,
@@ -110,6 +110,10 @@ class ClaudeAgent:
 
     def gaps(self, specialty: str, period: str, records: list[dict]) -> GapsOutput:
         return self._call(prompts.gaps_prompt(specialty, period, records), GapsOutput)
+
+    def assess_gap(self, specialty: str, period: str, gap: dict, new_records: list[dict], literature: list[dict],
+                   query: str) -> GapAssessment:
+        return self._call(prompts.gap_assessment_prompt(specialty, period, gap, new_records, literature, query), GapAssessment)
 
     def ideas(self, specialty: str, gaps: list[dict], records: list[dict]) -> IdeasOutput:
         return self._call(prompts.ideas_prompt(specialty, gaps, records), IdeasOutput)

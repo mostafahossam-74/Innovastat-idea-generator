@@ -255,10 +255,11 @@ def ser_run(r: PipelineRun, full: bool = False) -> dict:
     if full:
         d |= {"web_notes": r.web_notes, "ideas": [ser_idea(i) for i in ideas],
               "gaps": [{"id": g.id, "title": g.title, "description": g.description, "gap_type": g.gap_type,
-                        "why_it_matters": g.why_it_matters, "supporting_sources": g.supporting_sources} for g in r.gaps],
+                        "why_it_matters": g.why_it_matters, "supporting_sources": g.supporting_sources,
+                        "literature_query": g.literature_query, "report": g.report} for g in r.gaps],
               "articles": [{"id": a.id, "source": a.source, "external_id": a.external_id, "title": a.title,
                             "journal": a.journal, "published": a.published, "publication_types": a.publication_types,
-                            "url": a.url} for a in r.articles],
+                            "url": a.url, "background": a.background} for a in r.articles],
               "sources": _sources(r)}
     return d
 

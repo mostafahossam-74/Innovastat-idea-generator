@@ -60,4 +60,34 @@ def duplicate_check(query: str, review: bool) -> tuple[list[Record], list[str]]:
     return unique, errors
 
 
-__all__ = ["Record", "monthly_scan", "duplicate_check", "period_bounds"]
+def _unique(records: list[Record]) -> list[Record]:
+    seen, unique = set(), []
+    for r in records:
+        if r.source_id not in seen:
+            seen.add(r.source_id)
+            unique.append(r)
+    return unique
+
+
+def evidence_search(query: str) -> tuple[list[Record], list[str]]:
+    """Everything published on a question, with no date limit: reviews first, then primary studies and trials.
+
+    Used to check that a gap suggested by this month's articles is a gap in the literature as a whole.
+    """
+    if get_settings().literature_mode == "mock":
+        return mock.background(query), []
+    records, errors = [], []
+    review_filter = '(systematic review[pt] OR meta-analysis[pt] OR guideline[pt] OR "systematic review"[ti])'
+    try:
+        records.extend(pubmed.search(f"({query}) AND {review_filter}", max_results=10))
+        records.extend(pubmed.search(query, max_results=20))
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"PubMed: {e}")
+    try:
+        records.extend(clinicaltrials.search(query, max_results=10))
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"ClinicalTrials.gov: {e}")
+    return _unique(records), errors
+
+
+__all__ = ["Record", "monthly_scan", "duplicate_check", "evidence_search", "period_bounds"]

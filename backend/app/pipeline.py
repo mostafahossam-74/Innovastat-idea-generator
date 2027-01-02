@@ -63,12 +63,33 @@ def _article_dict(a: Article) -> dict:
 
 
 def _records(run: PipelineRun | None) -> list[dict]:
-    return [_article_dict(a) for a in run.articles] if run else []
+    """The run's newly published records (not the earlier work found while checking gaps)."""
+    return [_article_dict(a) for a in run.articles if not a.background] if run else []
+
+
+def _gap_records(gap: Gap | None) -> list[dict]:
+    """What a gap rests on: the new records that raised it and the earlier literature it was checked against."""
+    if gap is None:
+        return []
+    ids = set(gap.supporting_sources) | set(gap.report.get("literature_ids", []))
+    return [d for d in (_article_dict(a) for a in gap.run.articles) if d["source_id"] in ids]
 
 
 def _gap_dict(g: Gap) -> dict:
     return {"title": g.title, "description": g.description, "gap_type": g.gap_type,
-            "why_it_matters": g.why_it_matters, "supporting_sources": g.supporting_sources}
+            "why_it_matters": g.why_it_matters, "supporting_sources": g.supporting_sources,
+            **{k: v for k, v in g.report.items() if k not in ("literature_ids", "search_errors")}}
+
+
+def _with_citations(studies: list[dict], records: list[dict]) -> list[dict]:
+    """Keep only studies that are in the supplied records, and take title, journal and date from the record itself."""
+    by_id = {r["source_id"]: r for r in records}
+    out = []
+    for s in studies:
+        if r := by_id.get(s.get("source_id", "")):
+            out.append({**s, "title": r["title"], "journal": r.get("journal", ""), "published": r.get("published", ""),
+                        "url": r.get("url", "")})
+    return out
 
 
 def _idea_dict(i: Idea) -> dict:
@@ -171,7 +192,11 @@ def generate_briefing(briefing_id: int, feedback: str = "", final_attempt: bool 
         try:
             out = get_agent().briefing(run.specialty.full_name, run.period, _records(run), feedback)
             b.summary = out.summary
+            dates = {r["source_id"]: r.get("published", "") for r in _records(run)}
             b.sections = {k: [i.model_dump() for i in getattr(out, k)] for k in ("literature", "guidelines", "news", "datasets")}
+            for items in b.sections.values():
+                for it in items:  # the date comes from the record when the agent left it out
+                    it["date"] = it["date"] or next((dates[s] for s in it["source_ids"] if dates.get(s)), "")
             b.status, b.error = Status.pending_coordinator, None
             notify_coordinator(db, run.specialty, f"Briefing to review: {run.specialty.name} {run.period}",
                                "The monthly news and guidelines briefing is ready for your review.", f"/briefings/{b.id}")
@@ -205,10 +230,38 @@ def analyse(run_id: int, final_attempt: bool = True) -> None:
             run.gaps.clear()
             db.flush()
 
-            for g in agent.gaps(spec.full_name, run.period, records).gaps:
-                run.gaps.append(Gap(title=g.title, description=g.description, gap_type=g.gap_type,
-                                    why_it_matters=g.why_it_matters, supporting_sources=g.supporting_source_ids))
+            for a in [a for a in run.articles if a.background]:
+                run.articles.remove(a)
             db.flush()
+            candidates = agent.gaps(spec.full_name, run.period, records).gaps
+            run.activity = "Checking each gap against the whole literature"
+            db.commit()
+
+            known = {(a.source, a.external_id) for a in run.articles}
+            for g in candidates:
+                # A gap must be open in the literature as a whole, not only unreported this month.
+                query = g.literature_query or g.title
+                found, errors = literature.evidence_search(query)
+                for r in found:
+                    if (r.source, r.external_id) not in known:
+                        known.add((r.source, r.external_id))
+                        run.articles.append(Article(source=r.source, external_id=r.external_id, title=r.title, abstract=r.abstract,
+                                                    journal=r.journal, published=r.published,
+                                                    publication_types=r.publication_types, url=r.url, background=True))
+                earlier = [r.to_prompt_dict() for r in found]
+                cited = [r for r in records if r["source_id"] in g.supporting_source_ids]
+                candidate = {"title": g.title, "description": g.description, "gap_type": g.gap_type, "why_it_matters": g.why_it_matters}
+                a = agent.assess_gap(spec.full_name, run.period, candidate, cited or records, earlier, query)
+                if a.status == "already_answered":
+                    continue
+                report = a.model_dump(exclude={"title", "description"})
+                report["key_studies"] = _with_citations(report["key_studies"], records + earlier)
+                report |= {"literature_ids": [r["source_id"] for r in earlier], "search_errors": errors}
+                run.gaps.append(Gap(title=a.title, description=a.description, gap_type=g.gap_type, why_it_matters=g.why_it_matters,
+                                    supporting_sources=g.supporting_source_ids, literature_query=query, report=report))
+            db.flush()
+            if not run.gaps:
+                raise WorkflowError("Every candidate gap turned out to be answered already in the literature.")
             run.activity = "Suggesting and ranking research ideas"
             db.commit()
 
@@ -327,9 +380,11 @@ def generate_proposal(proposal_id: int, feedback: str = "", final_attempt: bool 
             existing, errors = literature.duplicate_check(idea.pubmed_query or idea.title, is_review(idea.study_type))
             existing_dicts = [r.to_prompt_dict() for r in existing]
             client = f"{p.client.name}, {p.client.title}. Interests: {p.client.research_interests}" if p.client else ""
+            records = _gap_records(idea.gap) or _records(idea.run)
             out = get_agent().proposal(idea.specialty.full_name, _idea_dict(idea), _gap_dict(idea.gap) if idea.gap else None,
-                                       client, _records(idea.run), existing_dicts, feedback)
+                                       client, records, existing_dicts, feedback)
             content = out.model_dump()
+            content["evidence_report"]["key_studies"] = _with_citations(content["evidence_report"]["key_studies"], records + existing_dicts)
             p.title = content.pop("title")
             assessment = content.pop("duplicate_assessment")
             p.content = content
